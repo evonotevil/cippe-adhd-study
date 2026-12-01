@@ -14,7 +14,9 @@ import { buildLearningStates } from '../domain/practice';
  * 错题本、专题进度、成就这些真正要紧的东西都完整保留。
  */
 
-const MAGIC = 'CQ1';
+// Older clients cannot import detailed-edition-only question IDs.
+const MAGIC = 'CQ2';
+const CLASSIC_MAGIC = 'CQ1';
 const HEADER_BYTES = 3 + 4 + 2 + 2 + 2 + 2; // magic + baseDay + 条目数 + 连续天数 + 番茄数 + 成就串长度
 const ENTRY_BYTES = 5;
 const DAY_MS = 86_400_000;
@@ -42,6 +44,16 @@ export interface SyncSnapshot {
 function startOfDay(time: number): number {
   const date = new Date(time);
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+function calendarDayIndex(time: number): number {
+  const day = new Date(time);
+  return Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()) / DAY_MS;
+}
+
+function localMidnight(dayIndex: number): number {
+  const day = new Date(dayIndex * DAY_MS);
+  return new Date(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()).getTime();
 }
 
 function clampByte(value: number): number {
@@ -94,14 +106,14 @@ function encodeBinary(snapshot: SyncSnapshot): Uint8Array {
       clampByte(entry.attempts),
       clampByte(entry.correctAttempts),
       (Math.min(15, entry.consecutiveCorrect) & 0x0f) | (entry.everWrong ? 0x10 : 0),
-      clampByte((snapshot.baseDay - entry.lastAttemptDay) / DAY_MS),
+      clampByte(calendarDayIndex(snapshot.baseDay) - calendarDayIndex(entry.lastAttemptDay)),
     );
   }
 
   const buffer = new Uint8Array(HEADER_BYTES + achievementBlob.length + body.length);
   const view = new DataView(buffer.buffer);
   for (let i = 0; i < MAGIC.length; i += 1) buffer[i] = MAGIC.charCodeAt(i);
-  view.setUint32(3, Math.floor(snapshot.baseDay / DAY_MS), true);
+  view.setUint32(3, calendarDayIndex(snapshot.baseDay), true);
   view.setUint16(7, snapshot.questions.length, true);
   view.setUint16(9, Math.min(65535, snapshot.streakDays), true);
   view.setUint16(11, Math.min(65535, snapshot.tomatoSessions), true);
@@ -113,12 +125,12 @@ function encodeBinary(snapshot: SyncSnapshot): Uint8Array {
 
 function decodeBinary(buffer: Uint8Array): SyncSnapshot {
   if (buffer.length < HEADER_BYTES) throw new Error('同步码太短，可能没扫全');
-  for (let i = 0; i < MAGIC.length; i += 1) {
-    if (buffer[i] !== MAGIC.charCodeAt(i)) throw new Error('这不是本应用的同步码');
-  }
+  const magic = String.fromCharCode(...buffer.subarray(0, MAGIC.length));
+  if (magic !== MAGIC && magic !== CLASSIC_MAGIC) throw new Error('这不是本应用的同步码');
 
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-  const baseDay = view.getUint32(3, true) * DAY_MS;
+  const dayIndex = view.getUint32(3, true);
+  const baseDay = magic === CLASSIC_MAGIC ? dayIndex * DAY_MS : localMidnight(dayIndex);
   const count = view.getUint16(7, true);
   const streakDays = view.getUint16(9, true);
   const tomatoSessions = view.getUint16(11, true);
@@ -156,7 +168,7 @@ function decodeBinary(buffer: Uint8Array): SyncSnapshot {
       correctAttempts: Math.min(correctAttempts, attempts),
       consecutiveCorrect: Math.min(flags & 0x0f, attempts),
       everWrong: (flags & 0x10) !== 0,
-      lastAttemptDay: baseDay - daysAgo * DAY_MS,
+      lastAttemptDay: magic === CLASSIC_MAGIC ? baseDay - daysAgo * DAY_MS : localMidnight(dayIndex - daysAgo),
     });
   }
 

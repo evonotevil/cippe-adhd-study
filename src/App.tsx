@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { Home, PracticeHub, Profile } from './components/Home';
 import { StudyPlan } from './components/StudyPlan';
+import { createCoursePractice, reviewCandidates, MOCK_REVIEW_KEY, PLAN_COMPLETION_KEY, PLAN_VERSION } from './domain/coursePractice';
 import { STUDY_DAYS, type StudyDay } from './data/studyPlan';
 import { TopicPicker } from './components/TopicPicker';
 import { MistakeReview } from './components/MistakeReview';
@@ -19,7 +20,7 @@ import { Icon } from './components/ui/Icons';
 import { Pressable } from './components/ui/Pressable';
 import { ConfirmationDialog } from './components/ui/ConfirmationDialog';
 import { WebStateCard } from './components/ui/WebStateCard';
-import { ACTIVE_SESSION_STORAGE_KEY, savePracticeDraft } from './utils/persistentStorage';
+import { ACTIVE_SESSION_STORAGE_KEY, LAST_RESULT_STORAGE_KEY, savePracticeDraft } from './utils/persistentStorage';
 import { Chip } from './components/ui/Chip';
 import { useProgress } from './hooks/useProgress';
 import { useLocalStorage } from './hooks/useLocalStorage';
@@ -144,9 +145,10 @@ function App() {
   );
   const planMapState = useRef({ scrollY: 0, view: 'map' as 'map' | 'list' });
   const [selectedStudyDay, setSelectedStudyDay] = useState<number>();
-  const [completedStudyDays, setCompletedStudyDays] = useLocalStorage<number[]>('cippe-study-plan-v1', []);
+  const [completedStudyDays, setCompletedStudyDays] = useLocalStorage<number[]>(PLAN_COMPLETION_KEY, []);
+  const [mockReview, setMockReview] = useLocalStorage<number[]>(MOCK_REVIEW_KEY, []);
   const selectedLesson = STUDY_DAYS.find(({ day }) => day === selectedStudyDay);
-  const [lastResult, setLastResult] = useLocalStorage<PracticeSession | null>('cippe-last-result', null);
+  const [lastResult, setLastResult] = useLocalStorage<PracticeSession | null>(LAST_RESULT_STORAGE_KEY, null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>();
   const [timerReturnView, setTimerReturnView] = useState<View>('home');
   const [mistakesReturnView, setMistakesReturnView] = useState<View>('hub');
@@ -323,28 +325,15 @@ function App() {
     setCompletedStudyDays((current) => current.includes(day) ? current : [...current, day]);
   }, [setCompletedStudyDays]);
 
-  const startStudyPractice = useCallback(async (day: StudyDay) => {
-    const practice = day.practice;
-    if (!practice) return;
+  const startStudyPractice = useCallback(async (day: StudyDay, extra = false) => {
     const questionBank = await ensureQuestionBank();
     if (!questionBank) return;
-
-    if (activeSession?.studyDay === day.day) {
+    if (activeSession?.planVersion === PLAN_VERSION && activeSession.studyDay === day.day && Boolean(activeSession.studyExtra) === extra) {
       navigate('practice', 1);
       return;
     }
-
-    const ids = practice.questionIds && new Set(practice.questionIds);
-    const scope = questionBank.filter((question) =>
-      (!ids || ids.has(question.id)) && (!practice.topics || practice.topics.includes(question.topic)),
-    );
-    const session = createPracticeSession(scope, learningStates, {
-      kind: 'random',
-      count: practice.count,
-      mode: practice.mode,
-    });
-    launchSession({ ...session, studyDay: day.day });
-  }, [activeSession, ensureQuestionBank, launchSession, learningStates, navigate]);
+    launchSession(createCoursePractice(questionBank, learningStates, day, STUDY_DAYS, extra, mockReview, lastResult));
+  }, [activeSession, ensureQuestionBank, launchSession, learningStates, navigate, mockReview, lastResult]);
 
   const startRecommended = useCallback(async () => {
     const questionBank = await ensureQuestionBank();
@@ -385,20 +374,21 @@ function App() {
   );
 
   const finishSession = useCallback((session: PracticeSession) => {
-    if (session.studyDay && session.items.length > 0 && session.attempts.length === session.items.length) {
+    if (session.planVersion === PLAN_VERSION && !session.studyExtra && session.studyDay && session.items.length > 0 && session.attempts.length === session.items.length) {
       markStudyDayComplete(session.studyDay);
     }
+    if (session.planVersion === PLAN_VERSION && session.studyDay === 28 && session.mode === 'exam') setMockReview(reviewCandidates(session));
     setLastResult(session);
     setActiveSession(null);
     navigate('result', 1);
-  }, [markStudyDayComplete, navigate, setActiveSession, setLastResult]);
+  }, [markStudyDayComplete, navigate, setActiveSession, setLastResult, setMockReview]);
 
   const submitExam = useCallback((session: PracticeSession, answers: AnswerRecord[]) => {
     recordAnswers(answers);
     finishSession(session);
   }, [finishSession, recordAnswers]);
 
-  const activeStudyDay = activeSession?.studyDay;
+  const activeStudyDay = activeSession?.planVersion === PLAN_VERSION ? activeSession.studyDay : undefined;
   const discardEmptySession = useCallback(() => {
     setActiveSession(null);
     if (activeStudyDay) openPlan(activeStudyDay);
@@ -433,8 +423,8 @@ function App() {
   const repeatLastSession = useCallback(async () => {
     if (!lastResult) return;
     const lesson = STUDY_DAYS.find(({ day }) => day === lastResult.studyDay);
-    if (lesson) {
-      await startStudyPractice(lesson);
+    if (lesson && lastResult.planVersion === PLAN_VERSION) {
+      await startStudyPractice(lesson, lastResult.studyExtra);
       return;
     }
     const questionBank = await ensureQuestionBank();
@@ -445,7 +435,7 @@ function App() {
         mode: lastResult.mode,
         topic: lastResult.topic,
         count: lastResult.requestedCount,
-        questionIds: lastResult.kind === 'mistakes' ? [...new Set(lastResult.items.map(({ questionId }) => questionId))] : undefined,
+        questionIds: lastResult.kind === 'mistakes' || lastResult.studyDay ? [...new Set(lastResult.items.map(({ questionId }) => questionId))] : undefined,
       }),
     );
   }, [ensureQuestionBank, lastResult, launchSession, learningStates, startStudyPractice]);
@@ -454,7 +444,7 @@ function App() {
     const saved = savePracticeDraft(session);
     setActiveSession(session);
     setDraftSaveStatus(saved ? 'saved' : 'error');
-    if (session.studyDay) openPlan(session.studyDay);
+    if (session.studyDay && session.planVersion === PLAN_VERSION) openPlan(session.studyDay);
     else navigate('hub', -1);
   };
 
@@ -666,7 +656,7 @@ function App() {
                 <StudyPlan
                   completedDays={completedStudyDays}
                   selectedDay={selectedLesson}
-                  activeDay={activeStudyDay}
+                  activeDay={activeSession?.studyExtra ? undefined : activeStudyDay}
                   onSelect={(day) => {
                     setSelectedStudyDay(day);
                     window.scrollTo(0, 0);
@@ -679,11 +669,6 @@ function App() {
                   onOpenTimer={openTimer}
                   mapState={planMapState}
                   focusMinutes={settings.tomatoDuration}
-                  onComplete={(day) => {
-                    markStudyDayComplete(day);
-                    openPlan();
-                    window.scrollTo(0, 0);
-                  }}
                 />
               )}
 
@@ -724,7 +709,7 @@ function App() {
                 <MilestoneView
                   session={activeSession}
                   reinforcementCount={
-                    questions ? getReinforcementCount(questions, learningStates, activeSession.topic) : null
+                    questions ? getReinforcementCount(questions, learningStates, activeSession.topic, activeSession.mode) : null
                   }
                   onContinue={continueReinforcement}
                   onFinish={() => finishSession(activeSession)}
@@ -733,14 +718,15 @@ function App() {
 
               {currentView === 'result' && lastResult && (
                 <ResultView
+                  questions={questions}
                   session={lastResult}
                   remainingMistakeCount={mistakeIds.length}
                   onReviewMistakes={openMistakes}
                   onAgain={repeatLastSession}
                   onHome={() => navigate('home', -1)}
                   onOpenTimer={openTimer}
-                  onPlan={lastResult.studyDay ? () => openPlan() : undefined}
-                  studyDayCompleted={completedStudyDays.includes(lastResult.studyDay ?? 0)}
+                  onPlan={lastResult.planVersion === PLAN_VERSION ? () => openPlan(lastResult.studyExtra ? lastResult.studyDay : undefined) : undefined}
+                  studyDayCompleted={lastResult.planVersion === PLAN_VERSION && completedStudyDays.includes(lastResult.studyDay ?? 0)}
                 />
               )}
 

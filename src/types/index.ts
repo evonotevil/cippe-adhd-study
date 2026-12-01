@@ -1,11 +1,19 @@
 export interface Question {
   id: number;
   question: string;
+  questionZh?: string;
+  scenario?: string;
+  scenarioZh?: string;
+  optionsZh?: string[];
+  explanationEn?: string;
+  explanationImage?: string;
+  sourceNumber?: number;
+  format?: 'recall';
   options: string[];
   correctAnswer: string;
   explanation: string;
   topic: string;
-  verified: 'accurate' | 'qualified' | 'corrected';
+  verified?: 'accurate' | 'qualified' | 'corrected';
 }
 
 export interface UserProgress {
@@ -65,6 +73,8 @@ export interface PracticeAttempt {
 export interface PracticeSession {
   id: string;
   studyDay?: number;
+  planVersion?: string;
+  studyExtra?: boolean;
   kind: PracticeKind;
   mode: PracticeMode;
   phase: PracticePhase;

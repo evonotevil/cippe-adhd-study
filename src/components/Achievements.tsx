@@ -5,7 +5,7 @@ import {
   getComebackCount,
   getLongestAnswerStreak,
 } from '../domain/practice';
-import { QUESTION_COUNT } from '../data/questionCatalog';
+import { AVAILABLE_TOPICS, QUESTION_COUNT } from '../data/questionCatalog';
 import { Icon, type IconName } from './ui/Icons';
 import { ProgressBar } from './ui/ProgressBar';
 import { V2Icon } from './ui/V2Icon';
@@ -53,7 +53,7 @@ const ACHIEVEMENTS: Achievement[] = [
   { id: 'attempted-all', title: '题库通关', description: `${QUESTION_COUNT} 道题全部做过`, icon: 'summit', tone: 'warning', category: 'progress', target: QUESTION_COUNT, unit: '题', measure: (m) => m.attempted },
 
   // Topic 精通
-  { id: 'topic-touch-all', title: '全域涉猎', description: '9 个 Topic 各做过至少 1 题', icon: 'grid-nine', tone: 'info', category: 'mastery', target: 9, unit: '个主题', measure: (m) => m.topicsTouched },
+  { id: 'topic-touch-all', title: '全域涉猎', description: `${AVAILABLE_TOPICS.length} 个 Topic 各做过至少 1 题`, icon: 'grid-nine', tone: 'info', category: 'mastery', target: AVAILABLE_TOPICS.length, unit: '个主题', measure: (m) => m.topicsTouched },
   { id: 'topic-first', title: '首个 Topic 通关', description: '把任意一个 Topic 全部做完', icon: 'square-check', tone: 'brand', category: 'mastery', target: 1, unit: '个主题', measure: (m) => m.topicsCompleted },
   { id: 'topic-three', title: '三线并进', description: '完整做完 3 个 Topic', icon: 'panels', tone: 'brand', category: 'mastery', target: 3, unit: '个主题', measure: (m) => m.topicsCompleted },
   { id: 'gdpr-100', title: 'GDPR 攻坚', description: 'GDPR 主题做过 100 题', icon: 'doc-lock', tone: 'warning', category: 'mastery', target: 100, unit: '题', measure: (m) => m.gdprAttempted },

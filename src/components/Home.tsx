@@ -96,7 +96,7 @@ export function Home({ completedDays, nextDay, activeSession, focusMinutes, onOp
             <p className="text-xs font-medium leading-[18px] text-brand-strong">{nextDay ? `第 ${nextDay.day} 天 · ${phase.title}` : '30 天备考 · 已完成'}</p>
             <h2 className="max-w-[13ch] text-xl font-bold leading-7">{nextDay?.title ?? '恭喜完成备考路线！'}</h2>
             <p className="text-xs font-medium leading-[18px] text-muted">
-              {nextDay ? `1 张学习卡${nextDay.practice ? ` · 约 ${nextDay.practice.count} 题` : ''}` : '随时回看课程，巩固知识点'}
+              {nextDay ? `2 道导学变式 · ${nextDay.day === 28 ? '90 道英文模考题' : nextDay.day === 29 ? '3–5 道复盘题' : `${nextDay.sourceNumbers.length} 道英文练习`}` : '随时回看课程，巩固知识点'}
             </p>
           </div>
           <div className="relative h-[91px] w-[104px] shrink-0" aria-hidden="true">

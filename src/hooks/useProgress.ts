@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { PROGRESS_STORAGE_KEY, STATS_STORAGE_KEY } from '../utils/persistentStorage';
+import { CURRENT_QUESTION_IDS } from '../data/questionCatalog';
 import { useLocalStorage } from './useLocalStorage';
 import { buildLearningStates, getPendingMistakeIds } from '../domain/practice';
 import type { UserProgress, UserStats } from '../types';
@@ -56,8 +58,8 @@ function recordStudyDay(stats: UserStats, now: Date): Pick<UserStats, 'lastStudy
 }
 
 export function useProgress() {
-  const [progress, setProgress] = useLocalStorage<UserProgress[]>('cippe-progress', []);
-  const [storedStats, setStats] = useLocalStorage<UserStats>('cippe-stats', DEFAULT_STATS);
+  const [progress, setProgress] = useLocalStorage<UserProgress[]>(PROGRESS_STORAGE_KEY, []);
+  const [storedStats, setStats] = useLocalStorage<UserStats>(STATS_STORAGE_KEY, DEFAULT_STATS);
   const stats = useMemo(() => normalizeStats(storedStats), [storedStats]);
 
   const recordAnswers = useCallback((answers: AnswerRecord[]) => {
@@ -86,7 +88,7 @@ export function useProgress() {
     recordAnswers([{ questionId, isCorrect, timeSpent }]);
   }, [recordAnswers]);
 
-  const learningStates = useMemo(() => buildLearningStates(progress), [progress]);
+  const learningStates = useMemo(() => buildLearningStates(progress.filter(({ questionId }) => CURRENT_QUESTION_IDS.has(questionId))), [progress]);
   const mistakeIds = useMemo(() => getPendingMistakeIds(learningStates), [learningStates]);
   const previousMistakeCount = useRef(mistakeIds.length);
 

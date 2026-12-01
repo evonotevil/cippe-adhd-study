@@ -21,7 +21,7 @@ const MIN_SCENARIO = 100; // 100 字符以下的"背景"不值得单独当情景
 
 const entries: Entry[] = [];
 for (const question of QUESTIONS) {
-  const { scenario } = parseQuestionText(question.question);
+  const scenario = question.scenario ? [question.scenario] : parseQuestionText(question.question).scenario;
   if (scenarioLength(scenario) < MIN_SCENARIO) continue;
   const key = normalize(scenario.join(' '));
   entries.push({ id: question.id, topic: question.topic, key, len: key.length });

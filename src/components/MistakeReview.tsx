@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Question } from '../types';
 import { usePendingAction } from '../hooks/usePendingAction';
 import { parseQuestionText } from '../utils/questionText';
+import { QuestionReview } from './QuestionReview';
 import { Chip } from './ui/Chip';
 import { Pressable } from './ui/Pressable';
 
@@ -15,12 +16,6 @@ interface MistakeReviewProps {
 }
 
 const PREVIEW_COUNT = 3;
-
-function getKeyPoint(explanation: string) {
-  const normalized = explanation.replace(/\s*\r?\n\s*/g, '').trim();
-  const cue = normalized.match(/知\s*识\s*点\s*[:：]\s*(.+)$/)?.[1];
-  return cue || normalized.replace(/^正确\s*答案\s*[A-D]\s*[。．.：:]\s*/i, '');
-}
 
 export function MistakeReview({ questions, pendingMistakeIds, recentMistakeIds = [], recentAnswers, onStart }: MistakeReviewProps) {
   const [mode, setMode] = useState<'recent' | 'all'>(recentMistakeIds.length ? 'recent' : 'all');
@@ -72,9 +67,12 @@ export function MistakeReview({ questions, pendingMistakeIds, recentMistakeIds =
             {parseQuestionText(question.question).prompt}
           </h2>
           <p className="text-sm font-bold leading-[22px] text-danger-accent">
-            {recentAnswers?.[question.id] ? `你的答案 ${recentAnswers[question.id]} · ` : ''}正确答案 {question.correctAnswer}
+            {question.format === 'recall' ? '自评：还需复习' : `${recentAnswers?.[question.id] ? `你的答案 ${recentAnswers[question.id]} · ` : ''}正确答案 ${question.correctAnswer}`}
           </p>
-          <p className="line-clamp-3 text-sm leading-[22px] text-muted">关键：{getKeyPoint(question.explanation)}</p>
+          <details className="text-sm leading-relaxed">
+            <summary className="min-h-11 cursor-pointer py-3 font-bold text-info-accent">查看双语题目与详解</summary>
+            <QuestionReview question={question} answer={recentAnswers?.[question.id]} />
+          </details>
           {mistakes.length > 1 && (
             <button
               type="button"

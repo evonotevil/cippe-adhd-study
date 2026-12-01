@@ -4,6 +4,7 @@ import type { PracticeMode, Question } from '../types';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { useSound } from '../hooks/useSound';
 import { parseQuestionText, scenarioLength, splitOption } from '../utils/questionText';
+import { ChineseText } from './QuestionReview';
 import { Icon } from './ui/Icons';
 import { Pressable } from './ui/Pressable';
 
@@ -15,7 +16,7 @@ interface QuizCardProps {
   soundEnabled: boolean;
   correctStreak: number;
   onSelect: (answer: string) => void;
-  onSubmit: () => void;
+  onSubmit: (answer?: string) => void;
   onSkip: () => void;
   onNext: () => void;
   onPrevious?: () => void;
@@ -27,33 +28,6 @@ interface QuizCardProps {
 }
 
 type OptionState = 'idle' | 'selected' | 'correct' | 'wrong' | 'disabled';
-
-function parseExplanation(explanation: string) {
-  const normalized = explanation
-    .replace(/\r\n?/g, '\n')
-    .replace(/[ \t]*\n[ \t]*/g, '')
-    .replace(/[ \t]+/g, ' ')
-    .trim();
-  const knowledgeMatch = normalized.match(/知\s*识\s*点\s*[：:]\s*/);
-  const knowledgeIndex = knowledgeMatch?.index ?? -1;
-  const analysis = (knowledgeIndex >= 0 ? normalized.slice(0, knowledgeIndex) : normalized).trim();
-  const memoryCue = knowledgeMatch
-    ? normalized.slice(knowledgeIndex + knowledgeMatch[0].length).trim()
-    : '';
-  const ruleText = analysis
-    .replace(/^正确\s*答案\s*[A-D]\s*[。．.]\s*/i, '')
-    .replace(/^答案\s*[A-D]\s*[：:。．.]\s*/i, '')
-    .trim();
-  const firstSentenceEnd = ruleText.search(/[。！？]/);
-  const summary = firstSentenceEnd >= 0 ? ruleText.slice(0, firstSentenceEnd + 1) : ruleText;
-  const details = firstSentenceEnd >= 0 ? ruleText.slice(firstSentenceEnd + 1).trim() : '';
-
-  return {
-    summary: summary || memoryCue || normalized,
-    memoryCue: summary ? memoryCue : '',
-    details,
-  };
-}
 
 export function QuizCard({
   question,
@@ -76,8 +50,11 @@ export function QuizCard({
   // 第一次答错时讲一遍，之后不再打扰。
   const [ruleExplained, setRuleExplained] = useLocalStorage('cippe-mistake-rule-seen', false);
   const isCorrect = selectedAnswer === question.correctAnswer;
-  const explanation = parseExplanation(question.explanation);
-  const parsed = parseQuestionText(question.question);
+  const [chineseEnabled, setChineseEnabled] = useLocalStorage('cippe-practice-show-chinese', false);
+  const isRecall = question.format === 'recall';
+  const [recallRevealed, setRecallRevealed] = useState(false);
+  const showChinese = showResult || chineseEnabled || recallRevealed;
+  const parsed = question.scenario ? { prompt: question.question, scenario: [question.scenario] } : parseQuestionText(question.question);
   const showRuleHint = showResult && !isCorrect && !ruleExplained;
   // 短的引子直接顺着排；长材料才值得单独成块。
   const hasLongScenario = scenarioLength(parsed.scenario) >= 160;
@@ -140,7 +117,14 @@ export function QuizCard({
   return (
     <article className="flex w-full flex-1 flex-col" aria-labelledby={`question-${question.id}`}>
       <header className="mb-4">
-        <p className="mb-4 text-xs leading-[18px] font-medium text-info-accent">{question.topic.replaceAll('/', ' / ')}</p>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs leading-[18px] font-medium text-info-accent">{question.sourceNumber && `第 ${question.sourceNumber} 题 · `}{question.topic.replaceAll('/', ' / ')}</p>
+          {question.questionZh && !showResult && !recallRevealed && (
+            <button type="button" aria-pressed={chineseEnabled} onClick={() => setChineseEnabled(!chineseEnabled)} className="min-h-11 rounded-lg border border-line px-3 text-sm font-bold text-ink">
+              中文对照{chineseEnabled ? ' · 开' : ' · 关'}
+            </button>
+          )}
+        </div>
         {/* 提问放在最前：先知道要找什么，再读材料。 */}
         <h1
           id={`question-${question.id}`}
@@ -149,6 +133,7 @@ export function QuizCard({
         >
           {parsed.prompt}
         </h1>
+        {showChinese && <ChineseText>{question.questionZh}</ChineseText>}
 
         {parsed.scenario.length > 0 && (
           hasLongScenario ? (
@@ -158,7 +143,7 @@ export function QuizCard({
             >
               <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 {/* 收起状态下字数写在正文里，标题栏就让给「第几题」和展开按钮，一行放得下。 */}
-                {scenarioOpen && (
+                {(showResult || scenarioOpen) && (
                   <p className="flex items-center gap-1.5 text-xs font-extrabold text-muted">
                     <Icon name="pages" size={15} />
                     情景材料 · 约 {roundedScenarioChars} 字
@@ -171,7 +156,7 @@ export function QuizCard({
                   </span>
                 )}
                 {/* 读过一遍的背景不该再占满整屏。收起后仍然一键可取回。 */}
-                {scenarioRun && scenarioRun.position > 1 && (
+                {!showResult && scenarioRun && scenarioRun.position > 1 && (
                   <button
                     type="button"
                     onClick={() => setScenarioOpen((open) => !open)}
@@ -184,7 +169,7 @@ export function QuizCard({
                   </button>
                 )}
               </div>
-              {scenarioOpen ? (
+              {showResult || scenarioOpen ? (
                 <div className="space-y-3">
                   {parsed.scenario.map((paragraph, index) => (
                     <p
@@ -194,6 +179,7 @@ export function QuizCard({
                       {paragraph}
                     </p>
                   ))}
+                  {showChinese && <ChineseText>{question.scenarioZh}</ChineseText>}
                 </div>
               ) : (
                 <p className="text-sm font-medium leading-[1.75] text-muted">
@@ -215,13 +201,25 @@ export function QuizCard({
                   {paragraph}
                 </p>
               ))}
+              {showChinese && <ChineseText>{question.scenarioZh}</ChineseText>}
             </div>
           )
         )}
       </header>
 
-      <div className="space-y-3 pb-6" role="group" aria-label="答案选项">
-        {visibleOptions.map((option) => {
+      {isRecall ? (
+        <div className="space-y-3 pb-6">
+          <p className="text-sm font-bold text-info-accent">口述自测</p>
+          {(recallRevealed || showResult) ? (
+            <div className="rounded-xl border border-line bg-surface-soft p-4">
+              <h2 className="mb-2 font-bold">参考答案</h2>
+              <p lang="en" className="whitespace-pre-line">{splitOption(question.options[0]).text}</p>
+              {question.optionsZh?.[0] && <ChineseText>{splitOption(question.optionsZh[0]).text}</ChineseText>}
+            </div>
+          ) : <p className="text-sm text-muted">先说出自己的答案，再展开参考答案对照。</p>}
+        </div>
+      ) : <div className="space-y-3 pb-6" role="group" aria-label="答案选项">
+        {visibleOptions.map((option, index) => {
           const { letter: answer, text: optionText } = splitOption(option);
           const state = getOptionState(answer);
           const resultLabel = state === 'correct' ? '正确答案' : state === 'wrong' ? '错误选项' : null;
@@ -249,11 +247,12 @@ export function QuizCard({
               <span lang="en" className="app-answer min-w-0 flex-1 break-words">
                 {resultLabel && <span className="sr-only">，{resultLabel}：</span>}
                 {optionText}
+                {showChinese && question.optionsZh?.[index] && <ChineseText>{splitOption(question.optionsZh[index]).text}</ChineseText>}
               </span>
             </m.button>
           );
         })}
-      </div>
+      </div>}
 
       <AnimatePresence initial={false}>
         {showResult && (
@@ -274,11 +273,16 @@ export function QuizCard({
             >
               <h2 className="flex items-center gap-2 text-base font-bold">
                 <Icon name={isCorrect ? 'check' : 'x'} size={18} className="shrink-0" />
-                {isCorrect ? '回答正确' : '没关系，这题一起记住'}
+                {isRecall ? (isCorrect ? '自评：已掌握' : '自评：还需复习') : isCorrect ? '回答正确' : '没关系，这题一起记住'}
               </h2>
-              <p className="break-words text-sm leading-[22px]">
-                {!isCorrect && <>正确答案 {question.correctAnswer} · </>}{explanation.summary}
-              </p>
+              {!isRecall && <p className="break-words text-sm leading-[22px]">正确答案 {question.correctAnswer}</p>}
+            </div>
+            <div className="mt-4 space-y-2 break-words text-sm leading-relaxed text-ink">
+              <h3 className="font-bold">答案详解</h3>
+              <p className="whitespace-pre-line">{question.explanation}</p>
+              {question.explanationEn && <p lang="en" className="whitespace-pre-line">{question.explanationEn}</p>}
+              {question.explanationImage && <img loading="lazy" src={question.explanationImage} alt="详细版讲义中的罚款分级对照表" className="h-auto max-w-full" />}
+              {showRuleHint && <p className="text-muted">这道题已进入错题本，连续答对两次后移出。</p>}
             </div>
           </m.section>
         )}
@@ -290,22 +294,6 @@ export function QuizCard({
         >
           {showResult ? (
             <>
-              {(explanation.details || explanation.memoryCue || showRuleHint) && (
-                <details className="mb-2 text-sm">
-                  <summary className="w-fit cursor-pointer rounded-md py-2 font-semibold text-muted">
-                    展开完整分析
-                  </summary>
-                  <div className="max-h-[35dvh] space-y-2 overflow-y-auto overscroll-contain break-words pb-2 leading-relaxed text-ink">
-                    {explanation.details && <p>{explanation.details}</p>}
-                    {explanation.memoryCue && <p><b>知识点：</b>{explanation.memoryCue}</p>}
-                    {showRuleHint && (
-                      <p className="rounded-lg bg-info-soft px-3 py-2 text-info-ink">
-                        这道题已进入错题本。之后连续答对两次，它就会自动移出。
-                      </p>
-                    )}
-                  </div>
-                </details>
-              )}
               <div className="flex gap-3">
                 {onPrevious && (
                   <Pressable variant="neutral" size="lg" onClick={onPrevious} aria-label="上一题" className="shrink-0 px-4">
@@ -325,9 +313,14 @@ export function QuizCard({
             </>
           ) : (
             <>
-              <Pressable variant="featured" size="lg" block onClick={handleSubmit} disabled={!selectedAnswer}>
+              {isRecall ? (
+                recallRevealed ? <div className="flex gap-2">
+                  <Pressable variant="neutral" block onClick={() => onSubmit('B')}>还需复习</Pressable>
+                  <Pressable variant="featured" block onClick={() => onSubmit(question.correctAnswer)}>已掌握</Pressable>
+                </div> : <Pressable variant="featured" block onClick={() => setRecallRevealed(true)}>查看参考答案</Pressable>
+              ) : <Pressable variant="featured" size="lg" block onClick={handleSubmit} disabled={!selectedAnswer}>
                 检查答案
-              </Pressable>
+              </Pressable>}
               <button type="button" onClick={onSkip} className="mt-3 flex min-h-11 items-center rounded-md text-xs font-medium text-muted">
                 暂时跳过这一题 →
               </button>

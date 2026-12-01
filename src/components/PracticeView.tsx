@@ -137,15 +137,15 @@ export function PracticeView({
     updateCurrentItem({ selectedAnswer: answer });
   };
 
-  const handleStudySubmit = () => {
-    if (!currentItem?.selectedAnswer || currentItem.submitted || !currentQuestion) return;
+  const handleStudySubmit = (answer = currentItem?.selectedAnswer) => {
+    if (!answer || !currentItem || currentItem.submitted || !currentQuestion) return;
     const startedAt = questionStartedAt.current ?? Date.now();
     const timeSpent = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-    const isCorrect = currentItem.selectedAnswer === currentQuestion.correctAnswer;
+    const isCorrect = answer === currentQuestion.correctAnswer;
     const attempt: PracticeAttempt = {
       itemKey: currentItem.key,
       questionId: currentQuestion.id,
-      answer: currentItem.selectedAnswer,
+      answer,
       isCorrect,
       timeSpent,
       timestamp: new Date().toISOString(),
@@ -156,7 +156,7 @@ export function PracticeView({
       ...current,
       elapsedSeconds: elapsedSecondsRef.current,
       items: current.items.map((item) =>
-        item.key === currentItem.key ? { ...item, submitted: true } : item,
+        item.key === currentItem.key ? { ...item, selectedAnswer: answer, submitted: true } : item,
       ),
       attempts: [...current.attempts, attempt],
     }));

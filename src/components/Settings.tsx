@@ -7,10 +7,11 @@ import type {
   UserStats,
 } from '../types';
 import { useDataTransfer } from '../hooks/useDataTransfer';
-import { QUESTION_COUNT } from '../data/questionCatalog';
+import { CURRENT_QUESTION_IDS, QUESTION_COUNT } from '../data/questionCatalog';
+import { MOCK_REVIEW_KEY, PLAN_COMPLETION_KEY, PLAN_VERSION } from '../domain/coursePractice';
 import { STUDY_DAYS } from '../data/studyPlan';
 import { useSound } from '../hooks/useSound';
-import { ACTIVE_SESSION_STORAGE_KEY, flushPendingWrites } from '../utils/persistentStorage';
+import { ACTIVE_SESSION_STORAGE_KEY, BANK_EDITION, LAST_RESULT_STORAGE_KEY, PROGRESS_STORAGE_KEY, STATS_STORAGE_KEY, flushPendingWrites } from '../utils/persistentStorage';
 import { DeviceSync } from './DeviceSync';
 import { Chip } from './ui/Chip';
 import { Pressable } from './ui/Pressable';
@@ -45,6 +46,7 @@ const sizeOptions: Array<{ value: StudySettings['fontSize']; label: string }> = 
 
 
 interface ImportData {
+  bankEdition?: string;
   progress: UserProgress[];
   stats: UserStats;
   settings: StudySettings;
@@ -52,6 +54,8 @@ interface ImportData {
   lastResult?: PracticeSession | null;
   randomSettings?: RandomPracticeSettings | null;
   completedStudyDays?: number[];
+  planVersion?: string;
+  mockReview?: number[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -72,7 +76,7 @@ function isValidDate(value: unknown, allowEmpty = false): value is string {
 
 function isRandomSettings(value: unknown): value is RandomPracticeSettings {
   return isRecord(value)
-    && isIntegerInRange(value.count, 1, QUESTION_COUNT)
+    && isIntegerInRange(value.count, 1, 65535)
     && (value.topic === null || typeof value.topic === 'string')
     && ['study', 'exam'].includes(String(value.mode));
 }
@@ -83,7 +87,7 @@ function isPracticeSession(value: unknown): value is PracticeSession {
   const validItems = Array.isArray(value.items) && value.items.every((item) =>
     isRecord(item)
     && typeof item.key === 'string'
-    && isIntegerInRange(item.questionId, 1, QUESTION_COUNT)
+    && typeof item.questionId === 'number' && CURRENT_QUESTION_IDS.has(item.questionId)
     && isIntegerInRange(item.skippedCount, 0, Number.MAX_SAFE_INTEGER)
     && (item.selectedAnswer === undefined || ['A', 'B', 'C', 'D'].includes(String(item.selectedAnswer)))
     && (item.submitted === undefined || typeof item.submitted === 'boolean')
@@ -91,7 +95,7 @@ function isPracticeSession(value: unknown): value is PracticeSession {
   const validAttempts = Array.isArray(value.attempts) && value.attempts.every((attempt) =>
     isRecord(attempt)
     && typeof attempt.itemKey === 'string'
-    && isIntegerInRange(attempt.questionId, 1, QUESTION_COUNT)
+    && typeof attempt.questionId === 'number' && CURRENT_QUESTION_IDS.has(attempt.questionId)
     && ['A', 'B', 'C', 'D'].includes(String(attempt.answer))
     && typeof attempt.isCorrect === 'boolean'
     && isIntegerInRange(attempt.timeSpent, 0, Number.MAX_SAFE_INTEGER)
@@ -100,6 +104,8 @@ function isPracticeSession(value: unknown): value is PracticeSession {
 
   return typeof value.id === 'string'
     && (value.studyDay === undefined || isIntegerInRange(value.studyDay, 1, STUDY_DAYS.length))
+    && (value.planVersion === undefined || typeof value.planVersion === 'string')
+    && (value.studyExtra === undefined || typeof value.studyExtra === 'boolean')
     && ['all', 'mistakes', 'topic', 'random'].includes(String(value.kind))
     && ['study', 'exam'].includes(String(value.mode))
     && ['new', 'reinforce'].includes(String(value.phase))
@@ -120,7 +126,7 @@ function isImportData(value: unknown): value is ImportData {
 
   const validProgress = value.progress.every((item) =>
     isRecord(item)
-    && isIntegerInRange(item.questionId, 1, QUESTION_COUNT)
+    && isIntegerInRange(item.questionId, 1, 65535)
     && typeof item.isCorrect === 'boolean'
     && isValidDate(item.timestamp)
     && isIntegerInRange(item.timeSpent, 0, Number.MAX_SAFE_INTEGER));
@@ -137,10 +143,11 @@ function isImportData(value: unknown): value is ImportData {
     && typeof value.settings.soundEnabled === 'boolean'
     && ['light', 'dark', 'eye-care'].includes(String(value.settings.theme))
     && ['small', 'medium', 'large'].includes(String(value.settings.fontSize));
-  const validActiveSession = value.activeSession === undefined
+  const sameEdition = value.bankEdition === BANK_EDITION;
+  const validActiveSession = !sameEdition || value.activeSession === undefined
     || value.activeSession === null
     || isPracticeSession(value.activeSession);
-  const validLastResult = value.lastResult === undefined || value.lastResult === null || isPracticeSession(value.lastResult);
+  const validLastResult = !sameEdition || value.lastResult === undefined || value.lastResult === null || isPracticeSession(value.lastResult);
   const validRandomSettings = value.randomSettings === undefined
     || value.randomSettings === null
     || isRandomSettings(value.randomSettings);
@@ -148,12 +155,14 @@ function isImportData(value: unknown): value is ImportData {
   const validStudyDays = value.completedStudyDays === undefined
     || (Array.isArray(value.completedStudyDays)
       && value.completedStudyDays.every((day) => isIntegerInRange(day, 1, STUDY_DAYS.length)));
-  return validProgress && validStats && validSettings && validActiveSession && validLastResult && validRandomSettings && validStudyDays;
+  const validReview = value.mockReview === undefined || (Array.isArray(value.mockReview)
+    && value.mockReview.every(id => typeof id === 'number' && CURRENT_QUESTION_IDS.has(id)));
+  return validReview && validProgress && validStats && validSettings && validActiveSession && validLastResult && validRandomSettings && validStudyDays;
 }
 
 function readProgressCount(): number {
   try {
-    const raw = JSON.parse(localStorage.getItem('cippe-progress') || '[]');
+    const raw = JSON.parse(localStorage.getItem(PROGRESS_STORAGE_KEY) || '[]');
     return Array.isArray(raw) ? raw.length : 0;
   } catch {
     return 0;
@@ -234,14 +243,17 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
     // Reads localStorage directly, so any queued write has to land first.
     flushPendingWrites();
     const data = {
-      version: 4,
-      progress: JSON.parse(localStorage.getItem('cippe-progress') || '[]'),
-      stats: JSON.parse(localStorage.getItem('cippe-stats') || '{}'),
+      version: 6,
+      planVersion: PLAN_VERSION,
+      mockReview: JSON.parse(localStorage.getItem(MOCK_REVIEW_KEY) || '[]'),
+      bankEdition: BANK_EDITION,
+      progress: JSON.parse(localStorage.getItem(PROGRESS_STORAGE_KEY) || '[]'),
+      stats: JSON.parse(localStorage.getItem(STATS_STORAGE_KEY) || '{}'),
       settings: localSettings,
       activeSession: JSON.parse(localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY) || 'null'),
-      lastResult: JSON.parse(localStorage.getItem('cippe-last-result') || 'null'),
+      lastResult: JSON.parse(localStorage.getItem(LAST_RESULT_STORAGE_KEY) || 'null'),
       randomSettings: JSON.parse(localStorage.getItem('cippe-random-settings') || 'null'),
-      completedStudyDays: JSON.parse(localStorage.getItem('cippe-study-plan-v1') || '[]'),
+      completedStudyDays: JSON.parse(localStorage.getItem(PLAN_COMPLETION_KEY) || '[]'),
       lastSync: new Date().toISOString(),
     };
     exportToFile(data);
@@ -259,7 +271,11 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
         return;
       }
 
-      setPendingImport(data);
+      setPendingImport(data.bankEdition === BANK_EDITION ? data : {
+        ...data,
+        activeSession: undefined,
+        lastResult: undefined,
+      });
     } catch {
       setImportMessage({ text: '未能读取备份文件，请检查文件后重试。', tone: 'error' });
     } finally {
@@ -275,11 +291,11 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
       flushPendingWrites();
       const incomingCount = data.progress.length;
       const entries: Array<[string, unknown]> = [
-        ['cippe-progress', data.progress],
-        ['cippe-stats', data.stats],
+        [PROGRESS_STORAGE_KEY, data.progress],
+        [STATS_STORAGE_KEY, data.stats],
         ['cippe-settings', data.settings],
-        ['cippe-last-result', data.lastResult ?? null],
       ];
+      if (data.lastResult !== undefined) entries.push([LAST_RESULT_STORAGE_KEY, data.lastResult]);
       if (data.activeSession !== undefined) {
         entries.push([ACTIVE_SESSION_STORAGE_KEY, data.activeSession]);
       }
@@ -287,8 +303,10 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
         entries.push(['cippe-random-settings', data.randomSettings]);
       }
       if (data.completedStudyDays !== undefined) {
-        entries.push(['cippe-study-plan-v1', [...new Set(data.completedStudyDays)]]);
+        const key = data.planVersion === PLAN_VERSION ? PLAN_COMPLETION_KEY : 'cippe-study-plan-v1';
+        entries.push([key, [...new Set(data.completedStudyDays)]]);
       }
+      if (data.planVersion === PLAN_VERSION && data.mockReview !== undefined) entries.push([MOCK_REVIEW_KEY, data.mockReview]);
       replaceLocalData(entries);
       onUpdate(data.settings);
       // Let the confirmation land before the reload wipes the screen.
@@ -414,7 +432,7 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
         {pendingImport && (
           <ConfirmationDialog
             title="要覆盖本机学习数据吗？"
-            description={<>导入会替换当前浏览器里的学习记录和设置，且无法撤销。<br />当前：{readProgressCount()} 条答题记录 · 导入：{pendingImport.progress.length} 条答题记录。</>}
+            description={<>导入会替换当前浏览器里的学习记录和设置，且无法撤销。<br />当前：{readProgressCount()} 条答题记录 · 导入：{pendingImport.progress.length} 条答题记录。{pendingImport.bankEdition !== BANK_EDITION && <><br />旧题库备份只恢复历史记录和设置，答题草稿及上次结果使用当前题库版本。</>}</>}
             confirmLabel="覆盖并导入"
             cancelLabel="取消导入"
             onConfirm={confirmImport}

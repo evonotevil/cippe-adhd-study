@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AVAILABLE_TOPICS, getGradableCount } from '../data/questionCatalog';
 import type { RandomPracticeSettings, TopicProgress } from '../types';
 import { Chip } from './ui/Chip';
 import { Pressable } from './ui/Pressable';
@@ -17,12 +18,13 @@ export function RandomSetup({ initialSettings, topics, onStart }: RandomSetupPro
   const { pendingKey, run } = usePendingAction();
   const [preset, setPreset] = useState(COUNT_PRESETS.includes(initialSettings.count) ? initialSettings.count : 10);
   const [customCount, setCustomCount] = useState(COUNT_PRESETS.includes(initialSettings.count) ? '' : String(initialSettings.count));
-  const [topic, setTopic] = useState<string | null>(initialSettings.topic);
+  const [topic, setTopic] = useState<string | null>(AVAILABLE_TOPICS.some((topic) => topic === initialSettings.topic) ? initialSettings.topic : null);
   const [mode, setMode] = useState(initialSettings.mode);
 
-  const availableCount = topic
+  const studyCount = topic
     ? topics.find((item) => item.topic === topic)?.total ?? 0
     : topics.reduce((sum, item) => sum + item.total, 0);
+  const availableCount = mode === 'exam' ? getGradableCount(topic) : studyCount;
   const count = customCount === '' ? preset : Number(customCount);
   const validCount = Number.isSafeInteger(count) && count > 0;
   const effectiveCount = validCount ? Math.min(count, availableCount) : 0;

@@ -29,6 +29,7 @@ interface CreateSessionOptions {
   topic?: string | null;
   count?: number | null;
   questionIds?: number[];
+  preserveOrder?: boolean;
 }
 
 // —— 情景题成组 ——
@@ -289,8 +290,13 @@ export function getReinforcementCount(
   questions: Question[],
   states: Record<number, QuestionLearningState>,
   topic: string | null,
+  mode: PracticeMode = 'study',
 ): number {
-  return getReinforcementIds(questions, states, topic).length;
+  return getReinforcementIds(questionsForMode(questions, mode), states, topic).length;
+}
+
+function questionsForMode(questions: Question[], mode: PracticeMode): Question[] {
+  return mode === 'exam' ? questions.filter((question) => question.format !== 'recall') : questions;
 }
 
 export function createPracticeSession(
@@ -301,15 +307,19 @@ export function createPracticeSession(
   const id = createSessionId();
   const topic = options.topic ?? null;
   const mode = options.mode ?? 'study';
+  const available = questionsForMode(questions, mode);
   let phase: PracticeSession['phase'] = 'new';
   let questionIds: number[];
 
   if (options.questionIds) {
-    questionIds = shuffleKeepingScenariosTogether(options.questionIds);
+    const availableIds = new Set(available.map((question) => question.id));
+    const selected = options.questionIds.filter((id) => availableIds.has(id));
+    questionIds = options.preserveOrder ? selected : shuffleKeepingScenariosTogether(selected);
   } else if (options.kind === 'mistakes') {
-    questionIds = shuffleKeepingScenariosTogether(getPendingMistakeIds(states));
+    const pendingIds = new Set(getPendingMistakeIds(states));
+    questionIds = shuffleKeepingScenariosTogether(available.filter((question) => pendingIds.has(question.id)).map((question) => question.id));
   } else {
-    const scope = getScopeQuestions(questions, topic);
+    const scope = getScopeQuestions(available, topic);
     const unseen = shuffleKeepingScenariosTogether(
       shuffleArray(scope.filter((question) => !states[question.id]?.attempted)).map(
         (question) => question.id,
@@ -329,7 +339,7 @@ export function createPracticeSession(
       questionIds = unseen;
     } else {
       phase = 'reinforce';
-      questionIds = getReinforcementIds(questions, states, topic);
+      questionIds = getReinforcementIds(available, states, topic);
     }
   }
 
@@ -355,7 +365,7 @@ export function addReinforcementRound(
   states: Record<number, QuestionLearningState>,
 ): PracticeSession {
   const round = session.round + 1;
-  const questionIds = getReinforcementIds(questions, states, session.topic);
+  const questionIds = getReinforcementIds(questionsForMode(questions, session.mode), states, session.topic);
 
   return {
     ...session,
@@ -367,7 +377,7 @@ export function addReinforcementRound(
 }
 
 export function getSessionTitle(session: PracticeSession): string {
-  if (session.studyDay) return `第 ${session.studyDay} 天 · ${session.mode === 'exam' ? '模拟考试' : '备考练习'}`;
+  if (session.studyDay) return `第 ${session.studyDay} 天 · ${session.studyExtra ? '拓展练习' : session.mode === 'exam' ? '模拟考试' : '备考练习'}`;
   if (session.kind === 'mistakes') return '错题复习';
   if (session.kind === 'topic') return session.topic ? `${session.topic} · 专题练习` : '专题练习';
   if (session.kind === 'random') {

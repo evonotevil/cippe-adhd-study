@@ -6,9 +6,31 @@
 // key, collapsed to the newest value, and flushed when the browser is idle —
 // or immediately when the data is about to be read or the page is going away.
 
-export const ACTIVE_SESSION_STORAGE_KEY = import.meta.env.BASE_URL.endsWith('/v2/')
-  ? 'cippe-v2-active-session'
-  : 'cippe-active-session';
+// Draft answer letters and result keys are specific to one edition.
+export const BANK_EDITION = 'detailed-289';
+export const ACTIVE_SESSION_STORAGE_KEY = `cippe-${BANK_EDITION}-active-session`;
+export const LAST_RESULT_STORAGE_KEY = `cippe-${BANK_EDITION}-last-result`;
+
+export const PROGRESS_STORAGE_KEY = `cippe-${BANK_EDITION}-progress`;
+export const STATS_STORAGE_KEY = `cippe-${BANK_EDITION}-stats`;
+
+// The classic app reads its original keys and cannot resolve detailed-edition-only IDs.
+// Seed this edition once from the learner's previous records without modifying the originals.
+export function seedDetailedEditionHistory(): void {
+  try {
+    const entries = [
+      [PROGRESS_STORAGE_KEY, 'cippe-progress', '[]'],
+      [STATS_STORAGE_KEY, 'cippe-stats', '{}'],
+    ];
+    for (const [target, source, fallback] of entries) {
+      if (localStorage.getItem(target) === null) {
+        localStorage.setItem(target, localStorage.getItem(source) ?? fallback);
+      }
+    }
+  } catch (error) {
+    console.error('Could not copy previous learning history to this edition:', error);
+  }
+}
 
 const pendingValues = new Map<string, unknown>();
 let scheduledHandle: number | null = null;

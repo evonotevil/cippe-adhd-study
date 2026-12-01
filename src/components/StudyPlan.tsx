@@ -1,11 +1,9 @@
 import { GuidedLesson } from './GuidedLesson';
-import { GUIDED_LESSONS } from '../data/guidedLessons';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import book from '../assets/study-plan/book.svg';
 import sparkles from '../assets/study-plan/sparkles.svg';
-import { STUDY_DAYS, STUDY_PHASES, STUDY_SOURCES, type StudyDay } from '../data/studyPlan';
-import { usePendingAction } from '../hooks/usePendingAction';
+import { STUDY_DAYS, STUDY_PHASES, type StudyDay } from '../data/studyPlan';
 import { Icon } from './ui/Icons';
 import { Chip } from './ui/Chip';
 import { Pressable } from './ui/Pressable';
@@ -24,14 +22,13 @@ interface StudyPlanProps {
   activeDay: number | undefined;
   onSelect: (day: number) => void;
   onBack: () => void;
-  onStart: (day: StudyDay) => Promise<void>;
-  onComplete: (day: number) => void;
+  onStart: (day: StudyDay, extra?: boolean) => Promise<void>;
   onOpenTimer?: () => void;
   focusMinutes?: number;
   mapState?: RefObject<StudyPlanMapState>;
 }
 
-const milestoneDays = new Set([16, 28, 30]);
+const milestoneDays = new Set([10, 20, 28, 30]);
 const chapterTones = [
   'border-brand-line bg-brand-soft text-brand-strong',
   'border-info-line bg-info-soft text-info-accent',
@@ -139,14 +136,12 @@ function DayPath({
 }
 
 export function StudyPlan({
-  completedDays, selectedDay, activeDay, onSelect, onBack, onStart, onComplete, onOpenTimer, focusMinutes = 15, mapState,
+  completedDays, selectedDay, activeDay, onSelect, onBack, onStart, onOpenTimer, focusMinutes = 15, mapState,
 }: StudyPlanProps) {
-  const { pendingKey, run } = usePendingAction();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const localMapState = useRef<StudyPlanMapState>({ view: 'map', scrollY: 0 });
   const mapMemory = mapState ?? localMapState;
   const [view, setView] = useState<MapView>(() => mapMemory.current.view);
-  const [referencesOpen, setReferencesOpen] = useState(false);
   const dayNumber = selectedDay?.day;
   useLayoutEffect(() => {
     if (dayNumber === undefined) window.scrollTo({ top: mapMemory.current.scrollY, behavior: 'instant' });
@@ -154,7 +149,6 @@ export function StudyPlan({
 
   const selectFromMap = (day: number) => {
     mapMemory.current = { view, scrollY: window.scrollY };
-    setReferencesOpen(false);
     onSelect(day);
   };
   const switchView = (nextView: MapView) => {
@@ -171,18 +165,11 @@ export function StudyPlan({
   const nextDayNumber = nextDay?.day;
 
   if (selectedDay) {
-    const practice = selectedDay.practice;
-    const practiceLabel = activeDay === selectedDay.day
-      ? '继续这组练习'
-      : practice
-        ? `${practice.mode === 'exam' ? '进入模拟考试' : '开始今日练习'} · 约 ${practice.count} 题`
-        : completed.has(selectedDay.day) ? '返回学习路线' : '标记为已完成';
-
     return (
-      <div className="mx-auto max-w-[640px] pb-[calc(9rem+env(safe-area-inset-bottom))]">
+      <div className="mx-auto max-w-[640px] pb-[calc(2rem+env(safe-area-inset-bottom))]">
         <header className="app-safe-top app-sticky-top sticky z-40 -mx-5 bg-app px-5">
           <div className="flex h-16 items-center gap-3 pt-2 pb-3">
-            <button type="button" aria-label="返回学习路线" className="grid size-11 shrink-0 place-items-center rounded-xl text-muted" onClick={() => { setReferencesOpen(false); onBack(); }}>
+            <button type="button" aria-label="返回学习路线" className="grid size-11 shrink-0 place-items-center rounded-xl text-muted" onClick={onBack}>
               <V2Icon name="back" />
             </button>
             <p className="flex-1 text-base leading-6 font-bold">第 {selectedDay.day} 天 · 学习卡</p>
@@ -199,30 +186,13 @@ export function StudyPlan({
             先学一点，再练一组。{completed.has(selectedDay.day) ? ' · 已完成' : ''}
           </p>
           <h1 ref={headingRef} tabIndex={-1} className="text-[26px] leading-9 font-bold text-ink focus:outline-none">{selectedDay.title}</h1>
-          <p className="text-sm leading-[22px] text-muted">今天学会：{selectedDay.goal}</p>
-
-          <GuidedLesson key={selectedDay.day} lesson={selectedDay} />
-
-          <div>
-            <Pressable
-              variant="neutral"
-              block
-              className="min-h-14 text-sm"
-              aria-expanded={referencesOpen}
-              aria-controls="study-lesson-sources"
-              onClick={() => setReferencesOpen((open) => !open)}
-            >
-              {referencesOpen ? '收起本课参考资料' : '查看本课参考资料'}
-            </Pressable>
-            <div id="study-lesson-sources" hidden={!referencesOpen} className="mt-3 rounded-xl border-2 border-line bg-surface p-4">
-              {GUIDED_LESSONS[selectedDay.day].reference && (
-                <p className="mb-3 text-sm font-bold text-ink">{GUIDED_LESSONS[selectedDay.day].reference}</p>
-              )}
-              <ul className="space-y-2 text-sm leading-[22px] text-muted">
-                {selectedDay.sources.map((id) => <li key={id} className="break-words">{STUDY_SOURCES[id]}</li>)}
-              </ul>
-            </div>
-          </div>
+          <GuidedLesson
+            key={selectedDay.day}
+            lesson={selectedDay}
+            resume={activeDay === selectedDay.day}
+            completed={completed.has(selectedDay.day)}
+            onStart={onStart}
+          />
 
           {onOpenTimer && (
             <button type="button" className="flex min-h-11 w-full items-center text-left text-xs leading-[18px] font-medium text-info-accent" onClick={onOpenTimer}>
@@ -231,33 +201,7 @@ export function StudyPlan({
           )}
         </div>
 
-        {createPortal(
-          <section aria-label="今日练习" className="fixed inset-x-0 bottom-0 z-30 border-t-2 border-line bg-surface px-5 pt-4 pb-[calc(20px+env(safe-area-inset-bottom))]">
-            <div className="mx-auto max-w-[640px] space-y-3">
-              <Pressable
-                variant="featured"
-                block
-                className="min-h-14 text-sm"
-                loading={pendingKey === 'practice'}
-                onClick={() => {
-                  if (practice) void run('practice', () => onStart(selectedDay));
-                  else if (completed.has(selectedDay.day)) onBack();
-                  else onComplete(selectedDay.day);
-                }}
-              >
-                {practiceLabel}
-              </Pressable>
-              {practice && (
-                <p className="text-xs leading-[18px] font-medium text-muted">
-                  {practice.mode === 'exam'
-                    ? `考试模式 · 建议用时约 ${Math.round(practice.count * 150 / 90)} 分钟 · 交卷后看结果`
-                    : '学习模式 · 每题即时反馈'}
-                </p>
-              )}
-            </div>
-          </section>,
-          document.body,
-        )}
+
       </div>
     );
   }
@@ -289,7 +233,7 @@ export function StudyPlan({
       {view === 'list' && (
         <div className="space-y-2 pt-1">
           <h2 className="text-xl leading-7 font-bold">30 天，从起点走到收尾。</h2>
-          <p className="text-sm leading-[22px] text-muted">四个阶段 · 每天先读学习卡，再练对应题 · 可随时回看</p>
+          <p className="text-sm leading-[22px] text-muted">三个阶段 · 回顾昨天 → 案例与两道变式 → 英文练习</p>
         </div>
       )}
       {STUDY_PHASES.map((phase, index) => (
@@ -335,20 +279,6 @@ export function StudyPlan({
         <p className="text-sm leading-[22px]">回看学习卡，复习错题，再检验一次掌握程度。</p>
         <Pressable variant="featured" block onClick={onBack} className="min-h-14 text-sm">返回今日学习</Pressable>
       </section>
-
-      <details className="rounded-xl border-2 border-line bg-surface px-4">
-        <summary className="min-h-11 cursor-pointer py-3 text-sm font-bold text-muted">资料索引 · {Object.keys(STUDY_SOURCES).length} 份</summary>
-        <dl className="divide-y divide-line pb-3">
-          {Object.entries(STUDY_SOURCES).map(([id, title]) => (
-            <div key={id} className="py-3 text-sm">
-              <dt className="break-words font-bold text-ink">{title}</dt>
-              <dd className="mt-1 leading-relaxed text-muted">
-                第 {STUDY_DAYS.filter((day) => day.sources.includes(id)).map(({ day }) => day).join('、')} 天
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </details>
 
       {nextDay && createPortal(
         <div className="fixed inset-x-0 bottom-[calc(var(--app-nav-height,88px)+env(safe-area-inset-bottom))] z-30 bg-app px-5 py-2 md:bottom-0">

@@ -1,4 +1,6 @@
-import type { PracticeSession } from '../types';
+import { useState } from 'react';
+import { QuestionReview } from './QuestionReview';
+import type { PracticeSession, Question } from '../types';
 import { formatTime } from '../utils/helpers';
 import { getLongestCorrectStreak } from '../utils/streak';
 import { Celebration } from './ui/Celebration';
@@ -13,6 +15,7 @@ import './practice-v2.css';
 
 interface ResultViewProps {
   session: PracticeSession;
+  questions: Question[] | null;
   remainingMistakeCount: number;
   onReviewMistakes: (questionIds: number[]) => void | Promise<void>;
   onAgain: () => void | Promise<void>;
@@ -24,6 +27,7 @@ interface ResultViewProps {
 
 export function ResultView({
   session,
+  questions,
   remainingMistakeCount,
   onReviewMistakes,
   onAgain,
@@ -32,6 +36,9 @@ export function ResultView({
   onOpenTimer,
   studyDayCompleted,
 }: ResultViewProps) {
+  const [reviewIndex, setReviewIndex] = useState<number | null>(null);
+  const reviewItem = reviewIndex === null ? undefined : session.items[reviewIndex];
+  const reviewQuestion = questions?.find(({ id }) => id === reviewItem?.questionId);
   const { pendingKey, run } = usePendingAction();
   const correct = session.attempts.filter((attempt) => attempt.isCorrect).length;
   const denominator = session.mode === 'exam' ? session.items.length : session.attempts.length;
@@ -113,14 +120,32 @@ export function ResultView({
           </p>
         )}
 
+        {session.mode === 'exam' && questions && (
+          <section className="rounded-2xl border-2 border-line bg-surface p-4">
+            <button type="button" className="min-h-11 font-bold text-info-accent" aria-expanded={reviewIndex !== null} onClick={() => setReviewIndex(reviewIndex === null ? 0 : null)}>
+              {reviewIndex === null ? '查看全卷双语解析' : '收起全卷解析'}
+            </button>
+            {reviewQuestion && reviewIndex !== null && (
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <button type="button" className="min-h-11 disabled:opacity-40" disabled={reviewIndex === 0} onClick={() => setReviewIndex(reviewIndex - 1)}>上一题</button>
+                  <span aria-live="polite">第 {reviewIndex + 1} / {session.items.length} 题</span>
+                  <button type="button" className="min-h-11 disabled:opacity-40" disabled={reviewIndex >= session.items.length - 1} onClick={() => setReviewIndex(reviewIndex + 1)}>下一题</button>
+                </div>
+                <QuestionReview question={reviewQuestion} answer={reviewItem?.selectedAnswer || '未作答'} />
+              </div>
+            )}
+          </section>
+        )}
+
         {onPlan ? (
           <div className="space-y-2 rounded-[20px] border-2 border-info-line bg-info-soft p-4 text-info-accent">
             <p className="flex items-center gap-2 text-base font-bold">
               {studyDayCompleted && <Icon name="check" size={17} />}
-              第 {session.studyDay} 天{studyDayCompleted ? '已完成' : '尚未完成'}
+              第 {session.studyDay} 天{session.studyExtra ? ' · 拓展练习' : studyDayCompleted ? '已完成' : '尚未完成'}
             </p>
             <p className="text-sm leading-[22px]">
-              {studyDayCompleted ? (wrongQuestionIds.length ? '继续路线，或者先把这次错题练会。' : '这一组没有错题，可以继续学习路线。') : '答完本组全部题目后，才会标记这一天完成。'}
+              {session.studyExtra ? '本组用于巩固考点，完成当天主练即可点亮学习路线。' : studyDayCompleted ? (wrongQuestionIds.length ? '继续路线，或者先把这次错题练会。' : '这一组没有错题，可以继续学习路线。') : '答完本组全部题目后，才会标记这一天完成。'}
             </p>
           </div>
         ) : (
