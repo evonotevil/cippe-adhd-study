@@ -9,6 +9,7 @@ import type {
 import { useDataTransfer } from '../hooks/useDataTransfer';
 import { CURRENT_QUESTION_IDS, QUESTION_COUNT } from '../data/questionCatalog';
 import { MOCK_REVIEW_KEY, PLAN_COMPLETION_KEY, PLAN_VERSION } from '../domain/coursePractice';
+import { INITIAL_RECALL, RECALL_KEY, type RecallProgress } from '../domain/recall';
 import { STUDY_DAYS } from '../data/studyPlan';
 import { useSound } from '../hooks/useSound';
 import { ACTIVE_SESSION_STORAGE_KEY, BANK_EDITION, LAST_RESULT_STORAGE_KEY, PROGRESS_STORAGE_KEY, STATS_STORAGE_KEY, flushPendingWrites } from '../utils/persistentStorage';
@@ -56,6 +57,7 @@ interface ImportData {
   completedStudyDays?: number[];
   planVersion?: string;
   mockReview?: number[];
+  recallProgress?: RecallProgress;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -79,6 +81,21 @@ function isRandomSettings(value: unknown): value is RandomPracticeSettings {
     && isIntegerInRange(value.count, 1, 65535)
     && (value.topic === null || typeof value.topic === 'string')
     && ['study', 'exam'].includes(String(value.mode));
+}
+
+function isRecallProgress(value: unknown): value is RecallProgress {
+  if (!isRecord(value)
+    || !isIntegerInRange(value.at, 1, QUESTION_COUNT)
+    || typeof value.zh !== 'boolean'
+    || !isRecord(value.records)) return false;
+
+  return Object.entries(value.records).every(([number, record]) => {
+    if (!/^[1-9]\d*$/.test(number) || !isIntegerInRange(Number(number), 1, QUESTION_COUNT) || !isRecord(record)) return false;
+    return isIntegerInRange(record.stage, 0, 4)
+      && (record.due === null || isIntegerInRange(record.due, 0, Number.MAX_SAFE_INTEGER))
+      && isIntegerInRange(record.at, 0, Number.MAX_SAFE_INTEGER)
+      && (record.stage === 4 ? record.due === null : typeof record.due === 'number');
+  });
 }
 
 function isPracticeSession(value: unknown): value is PracticeSession {
@@ -157,7 +174,8 @@ function isImportData(value: unknown): value is ImportData {
       && value.completedStudyDays.every((day) => isIntegerInRange(day, 1, STUDY_DAYS.length)));
   const validReview = value.mockReview === undefined || (Array.isArray(value.mockReview)
     && value.mockReview.every(id => typeof id === 'number' && CURRENT_QUESTION_IDS.has(id)));
-  return validReview && validProgress && validStats && validSettings && validActiveSession && validLastResult && validRandomSettings && validStudyDays;
+  const validRecall = value.recallProgress === undefined || isRecallProgress(value.recallProgress);
+  return validReview && validRecall && validProgress && validStats && validSettings && validActiveSession && validLastResult && validRandomSettings && validStudyDays;
 }
 
 function readProgressCount(): number {
@@ -217,6 +235,7 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
   const { playCorrect } = useSound(localSettings.soundEnabled);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pendingImport, setPendingImport] = useState<ImportData | null>(null);
+  const [confirmRecallReset, setConfirmRecallReset] = useState(false);
   const [importMessage, setImportMessage] = useState<{ text: string; tone: 'error' | 'success' | 'info' } | null>(null);
 
   const focusSection = useRef<HTMLElement>(null);
@@ -243,17 +262,19 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
     // Reads localStorage directly, so any queued write has to land first.
     flushPendingWrites();
     const data = {
-      version: 6,
+      version: 7,
       planVersion: PLAN_VERSION,
       mockReview: JSON.parse(localStorage.getItem(MOCK_REVIEW_KEY) || '[]'),
       bankEdition: BANK_EDITION,
       progress: JSON.parse(localStorage.getItem(PROGRESS_STORAGE_KEY) || '[]'),
-      stats: JSON.parse(localStorage.getItem(STATS_STORAGE_KEY) || '{}'),
+      // A learner who only flips cards may have no stored quiz stats yet.
+      stats,
       settings: localSettings,
       activeSession: JSON.parse(localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY) || 'null'),
       lastResult: JSON.parse(localStorage.getItem(LAST_RESULT_STORAGE_KEY) || 'null'),
       randomSettings: JSON.parse(localStorage.getItem('cippe-random-settings') || 'null'),
       completedStudyDays: JSON.parse(localStorage.getItem(PLAN_COMPLETION_KEY) || '[]'),
+      recallProgress: JSON.parse(localStorage.getItem(RECALL_KEY) || JSON.stringify(INITIAL_RECALL)),
       lastSync: new Date().toISOString(),
     };
     exportToFile(data);
@@ -289,7 +310,7 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
     setPendingImport(null);
     try {
       flushPendingWrites();
-      const incomingCount = data.progress.length;
+      const recallCount = data.recallProgress && Object.keys(data.recallProgress.records).length;
       const entries: Array<[string, unknown]> = [
         [PROGRESS_STORAGE_KEY, data.progress],
         [STATS_STORAGE_KEY, data.stats],
@@ -299,7 +320,7 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
       if (data.activeSession !== undefined) {
         entries.push([ACTIVE_SESSION_STORAGE_KEY, data.activeSession]);
       }
-      if (data.randomSettings !== undefined) {
+      if (data.randomSettings) {
         entries.push(['cippe-random-settings', data.randomSettings]);
       }
       if (data.completedStudyDays !== undefined) {
@@ -307,13 +328,27 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
         entries.push([key, [...new Set(data.completedStudyDays)]]);
       }
       if (data.planVersion === PLAN_VERSION && data.mockReview !== undefined) entries.push([MOCK_REVIEW_KEY, data.mockReview]);
+      if (data.recallProgress !== undefined) entries.push([RECALL_KEY, data.recallProgress]);
       replaceLocalData(entries);
       onUpdate(data.settings);
       // Let the confirmation land before the reload wipes the screen.
-      setImportMessage({ text: `导入成功，已恢复 ${incomingCount} 条答题记录。正在刷新…`, tone: 'success' });
+      setImportMessage({ text: `已恢复 ${data.progress.length} 条答题记录${recallCount === undefined ? '' : `和 ${recallCount} 道题的背题进度`}。正在刷新…`, tone: 'success' });
       window.setTimeout(() => window.location.reload(), 1200);
     } catch {
       setImportMessage({ text: '导入失败，现有学习数据没有被替换。请检查文件后重试。', tone: 'error' });
+    }
+  };
+
+  const resetRecallProgress = () => {
+    try {
+      flushPendingWrites();
+      localStorage.setItem(RECALL_KEY, JSON.stringify(INITIAL_RECALL));
+      setConfirmRecallReset(false);
+      setImportMessage({ text: '背题进度已清空。正在刷新…', tone: 'success' });
+      window.setTimeout(() => window.location.reload(), 800);
+    } catch {
+      setConfirmRecallReset(false);
+      setImportMessage({ text: '未能清空背题进度，现有数据没有被替换。', tone: 'error' });
     }
   };
 
@@ -402,11 +437,14 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
       <section ref={dataSection} tabIndex={-1} className="scroll-mt-24 space-y-5" aria-labelledby="data-settings">
         <h2 id="data-settings" className="text-base font-bold leading-6 text-ink">学习数据</h2>
 
-        <WebStateCard headingLevel={3} title="学习记录保存在当前浏览器" body="当前版不提供云端同步。清除网站数据或更换浏览器，可能无法继续读取原有记录。备份包含学习进度、错题、设置、未完成练习和备考计划进度。">
+        <WebStateCard headingLevel={3} title="学习记录保存在当前浏览器" body="当前版不提供云端同步。清除网站数据或更换浏览器，可能无法继续读取原有记录。备份包含学习进度、错题、设置、未完成练习、备考计划和背题进度。">
 
           <Pressable variant="featured" size="lg" block className="min-h-14" onClick={handleExport}>导出学习数据</Pressable>
           <Pressable variant="neutral" size="lg" block className="min-h-14" onClick={() => fileInputRef.current?.click()}>
             导入学习数据
+          </Pressable>
+          <Pressable variant="neutral" size="lg" block className="min-h-14" onClick={() => setConfirmRecallReset(true)}>
+            清空背题进度
           </Pressable>
           <input
             ref={fileInputRef}
@@ -432,7 +470,14 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
         {pendingImport && (
           <ConfirmationDialog
             title="要覆盖本机学习数据吗？"
-            description={<>导入会替换当前浏览器里的学习记录和设置，且无法撤销。<br />当前：{readProgressCount()} 条答题记录 · 导入：{pendingImport.progress.length} 条答题记录。{pendingImport.bankEdition !== BANK_EDITION && <><br />旧题库备份只恢复历史记录和设置，答题草稿及上次结果使用当前题库版本。</>}</>}
+            description={<>
+              导入会替换当前浏览器里的学习记录和设置，且无法撤销。
+              <br />当前有 {readProgressCount()} 条答题记录，将导入 {pendingImport.progress.length} 条。
+              <br />{pendingImport.recallProgress
+                ? `本机背题进度将替换为备份中的 ${Object.keys(pendingImport.recallProgress.records).length} 题。`
+                : '备份未包含背题进度，本机背题进度会保留。'}
+              {pendingImport.bankEdition !== BANK_EDITION && <><br />旧题库备份只恢复历史记录和设置，答题草稿及上次结果使用当前题库版本。</>}
+            </>}
             confirmLabel="覆盖并导入"
             cancelLabel="取消导入"
             onConfirm={confirmImport}
@@ -440,6 +485,17 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
               setPendingImport(null);
               setImportMessage({ text: '已取消导入，现有数据没有任何改动。', tone: 'info' });
             }}
+          />
+        )}
+
+        {confirmRecallReset && (
+          <ConfirmationDialog
+            title="要清空背题进度吗？"
+            description="已背题目、待复习安排和上次背到的题号都会清空，其他练习记录和备考进度不受影响。"
+            confirmLabel="清空背题进度"
+            cancelLabel="保留进度"
+            onConfirm={resetRecallProgress}
+            onCancel={() => setConfirmRecallReset(false)}
           />
         )}
 

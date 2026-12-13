@@ -1,5 +1,8 @@
 import { usePendingAction } from '../hooks/usePendingAction';
 import { getSessionTitle } from '../domain/practice';
+import { getDueNumbers, type RecallProgress } from '../domain/recall';
+import { QUESTION_COUNT } from '../data/questionCatalog';
+import { Icon } from './ui/Icons';
 import type { PracticeSession } from '../types';
 import { STUDY_DAYS, STUDY_PHASES, type StudyDay } from '../data/studyPlan';
 import { getLongestCorrectStreak } from '../utils/streak';
@@ -67,6 +70,8 @@ function ResumeRow({ session, onResume, onDiscard }: {
 
 interface HomeProps {
   completedDays: number[];
+  recall: RecallProgress;
+  onOpenRecall: () => void;
   nextDay: StudyDay | undefined;
   activeSession: PracticeSession | null;
   focusMinutes: number;
@@ -78,7 +83,9 @@ interface HomeProps {
   onDiscard: () => void;
 }
 
-export function Home({ completedDays, nextDay, activeSession, focusMinutes, onOpenPlan, onOpenPractice, onOpenMistakes, onOpenTimer, onResume, onDiscard }: HomeProps) {
+export function Home({ completedDays, recall, onOpenRecall, nextDay, activeSession, focusMinutes, onOpenPlan, onOpenPractice, onOpenMistakes, onOpenTimer, onResume, onDiscard }: HomeProps) {
+  const seen = Object.keys(recall.records).length;
+  const due = getDueNumbers(recall).length;
   const phaseIndex = Math.max(0, nextDay
     ? STUDY_PHASES.findIndex(({ days }) => days.some(({ day }) => day === nextDay.day))
     : STUDY_PHASES.length - 1);
@@ -87,6 +94,22 @@ export function Home({ completedDays, nextDay, activeSession, focusMinutes, onOp
   return (
     <div className="space-y-5">
       <Intro title="今天，也前进一点。" detail="不用一次学很多，完成眼前这一关。" />
+
+      <button type="button" onClick={onOpenRecall}
+        className="flex min-h-[84px] w-full items-center gap-3 rounded-[20px] border-2 border-b-4 border-info-line bg-info-soft p-4 text-left">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-surface text-info-accent">
+          <Icon name="pages" size={26} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-lg font-bold">背题</span>
+          <span className="mt-0.5 block text-xs font-medium text-muted">
+            {seen === 0 && recall.at === 1 ? `${QUESTION_COUNT} 道英文题 · 每组 5 题` : `已背 ${seen} / ${QUESTION_COUNT}`}
+            {(seen > 0 || recall.at !== 1) && seen < QUESTION_COUNT && ` · 继续第 ${recall.at} 题`}
+          </span>
+        </span>
+        {due > 0 && <span className="text-xs font-bold text-info-accent">{due} 待复习</span>}
+        <span className="flex text-info-accent"><V2Icon name="chevron" /></span>
+      </button>
 
       {activeSession && <ResumeRow session={activeSession} onResume={onResume} onDiscard={onDiscard} />}
 

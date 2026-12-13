@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { Home, PracticeHub, Profile } from './components/Home';
+import { INITIAL_RECALL, RECALL_KEY } from './domain/recall';
 import { StudyPlan } from './components/StudyPlan';
 import { createCoursePractice, reviewCandidates, MOCK_REVIEW_KEY, PLAN_COMPLETION_KEY, PLAN_VERSION } from './domain/coursePractice';
 import { STUDY_DAYS, type StudyDay } from './data/studyPlan';
@@ -72,6 +73,7 @@ const DEFAULT_RANDOM_SETTINGS: RandomPracticeSettings = {
 
 type View =
   | 'home'
+  | 'recall'
   | 'plan'
   | 'hub'
   | 'profile'
@@ -104,6 +106,7 @@ const ALERT_FRESHNESS_MS = 2 * 60 * 1000;
 
 const VIEW_TITLES: Record<View, string> = {
   home: '今日',
+  recall: '背题',
   plan: '备考',
   hub: '练习',
   profile: '我的',
@@ -124,6 +127,7 @@ function App() {
   const hasMounted = useRef(false);
   const [currentView, setCurrentView] = useState<View>('home');
   const [questions, setQuestions] = useState<Question[] | null>(null);
+  const [recallModule, setRecallModule] = useState<typeof import('./components/RecallView')>();
   const [questionLoading, setQuestionLoading] = useState(false);
   const [questionLoadError, setQuestionLoadError] = useState<'offline' | 'load' | null>(null);
   const [transitionDirection, setTransitionDirection] = useState<-1 | 0 | 1>(1);
@@ -146,6 +150,7 @@ function App() {
   const planMapState = useRef({ scrollY: 0, view: 'map' as 'map' | 'list' });
   const [selectedStudyDay, setSelectedStudyDay] = useState<number>();
   const [completedStudyDays, setCompletedStudyDays] = useLocalStorage<number[]>(PLAN_COMPLETION_KEY, []);
+  const [recall, setRecall] = useLocalStorage(RECALL_KEY, INITIAL_RECALL);
   const [mockReview, setMockReview] = useLocalStorage<number[]>(MOCK_REVIEW_KEY, []);
   const selectedLesson = STUDY_DAYS.find(({ day }) => day === selectedStudyDay);
   const [lastResult, setLastResult] = useLocalStorage<PracticeSession | null>(LAST_RESULT_STORAGE_KEY, null);
@@ -267,13 +272,17 @@ function App() {
   ), [lastResult]);
   const recentWrongIds = useMemo(() => Object.keys(recentWrongAnswers).map(Number), [recentWrongAnswers]);
 
-  const ensureQuestionBank = useCallback(async () => {
-    if (questions) return questions;
+  const ensureQuestionBank = useCallback(async (feature?: 'recall') => {
+    if (questions && (feature !== 'recall' || recallModule)) return questions;
 
     setQuestionLoadError(null);
     setQuestionLoading(true);
     try {
-      const loadedQuestions = await loadQuestionBank();
+      const [loadedQuestions, loadedRecall] = await Promise.all([
+        loadQuestionBank(),
+        feature === 'recall' ? import('./components/RecallView') : null,
+      ]);
+      if (loadedRecall) setRecallModule(loadedRecall);
       setQuestions(loadedQuestions);
       return loadedQuestions;
     } catch {
@@ -282,7 +291,7 @@ function App() {
     } finally {
       setQuestionLoading(false);
     }
-  }, [questions]);
+  }, [questions, recallModule]);
 
   const beginSession = useCallback((session: PracticeSession) => {
     setDraftSaveStatus(null);
@@ -319,6 +328,11 @@ function App() {
     setMistakesReturnView(currentView);
     navigate('mistakes');
     void ensureQuestionBank();
+  };
+
+  const openRecall = () => {
+    navigate('recall');
+    void ensureQuestionBank('recall');
   };
 
   const markStudyDayComplete = useCallback((day: number) => {
@@ -472,7 +486,8 @@ function App() {
     ? 'hub'
     : ['settings', 'achievements'].includes(currentView) ? 'profile' : currentView;
   const showBottomNav = TOP_NAV.some(({ id }) => id === activeTab) && !lessonOpen;
-  const customBar = lessonOpen || currentView === 'practice' || currentView === 'result';
+  const recallOpen = currentView === 'recall' && !!recallModule && !!questions;
+  const customBar = lessonOpen || currentView === 'practice' || currentView === 'result' || recallOpen;
   const showAppHeader = !customBar;
   const openTab = (view: TopView) => {
     setQuestionLoadError(null);
@@ -480,7 +495,10 @@ function App() {
     else navigate(view, 0);
   };
   const goBackFromUtility = () => {
-    if (currentView === 'timer') navigate(timerReturnView, -1);
+    if (currentView === 'recall') {
+      setQuestionLoadError(null);
+      navigate('home', -1);
+    } else if (currentView === 'timer') navigate(timerReturnView, -1);
     else if (currentView === 'settings') navigate(settingsReturnView, -1);
     else if (currentView === 'achievements') navigate('profile', -1);
     else if (currentView === 'mistakes') navigate(mistakesReturnView, -1);
@@ -587,7 +605,7 @@ function App() {
         aria-label={VIEW_TITLES[currentView]}
         className={`mx-auto max-w-[680px] px-5 focus:outline-none ${showAppHeader ? 'pt-5' : ''} ${showBottomNav ? 'app-content-with-nav' : customBar ? '' : 'pb-8'}`}
       >
-        {draftSaveStatus && currentView !== 'practice' && (
+        {draftSaveStatus && currentView !== 'practice' && currentView !== 'recall' && (
           <div className={`mb-5 ${lessonOpen ? 'mt-4' : ''}`}>
             <WebStateCard
               tone={draftSaveStatus === 'saved' ? 'success' : 'error'}
@@ -616,6 +634,8 @@ function App() {
               {currentView === 'home' && (
                 <Home
                   completedDays={completedStudyDays}
+                  recall={recall}
+                  onOpenRecall={openRecall}
                   nextDay={nextStudyDay}
                   activeSession={activeSession}
                   focusMinutes={settings.tomatoDuration}
@@ -626,6 +646,10 @@ function App() {
                   onResume={resumeSession}
                   onDiscard={() => setPracticeConfirmation({ kind: 'discard' })}
                 />
+              )}
+
+              {recallOpen && (
+                <recallModule.RecallView questions={questions} progress={recall} onChange={setRecall} onBack={goBackFromUtility} />
               )}
 
               {currentView === 'hub' && (
@@ -754,7 +778,7 @@ function App() {
         </AnimatePresence>
         {questionLoading && (
           <div className="my-5">
-            <WebStateCard role="status" title="正在准备这组练习" body="首次载入需要联网，请稍候。" />
+            <WebStateCard role="status" title={currentView === 'recall' ? '正在准备背题卡' : '正在准备这组练习'} body="首次载入需要联网，请稍候。" />
           </div>
         )}
         {questionLoadError && (
@@ -782,6 +806,7 @@ function App() {
                 else {
                   setQuestionLoadError(null);
                   if (currentView === 'mistakes') navigate(mistakesReturnView, -1);
+                  if (currentView === 'recall') navigate('home', -1);
                 }
               }}>{questionLoadError === 'offline' ? '返回今日' : '返回上一页'}</Pressable>
             </WebStateCard>
