@@ -89,7 +89,18 @@ function isRecallProgress(value: unknown): value is RecallProgress {
     || typeof value.zh !== 'boolean'
     || !isRecord(value.records)) return false;
 
-  return Object.entries(value.records).every(([number, record]) => {
+  const { sprint, activity, records } = value;
+  if (sprint !== undefined && (!isRecord(sprint) || !isIntegerInRange(sprint.days, 5, 7)
+    || !isIntegerInRange(sprint.start, 0, 99_999_990))) return false;
+  if (activity !== undefined) {
+    if (!isRecord(activity) || !isIntegerInRange(activity.day, 0, 99_999_990)
+      || !Array.isArray(activity.fresh) || !Array.isArray(activity.reviewed)) return false;
+    const ids = [...activity.fresh, ...activity.reviewed];
+    if (new Set(ids).size !== ids.length || !ids.every(id => isIntegerInRange(id, 1, QUESTION_COUNT)
+      && Object.hasOwn(records, id))) return false;
+  }
+
+  return Object.entries(records).every(([number, record]) => {
     if (!/^[1-9]\d*$/.test(number) || !isIntegerInRange(Number(number), 1, QUESTION_COUNT) || !isRecord(record)) return false;
     return isIntegerInRange(record.stage, 0, 4)
       && (record.due === null || isIntegerInRange(record.due, 0, Number.MAX_SAFE_INTEGER))
@@ -262,7 +273,7 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
     // Reads localStorage directly, so any queued write has to land first.
     flushPendingWrites();
     const data = {
-      version: 7,
+      version: 8,
       planVersion: PLAN_VERSION,
       mockReview: JSON.parse(localStorage.getItem(MOCK_REVIEW_KEY) || '[]'),
       bankEdition: BANK_EDITION,
@@ -491,7 +502,7 @@ export function Settings({ settings, onUpdate, progress, stats, onApplySynced, i
         {confirmRecallReset && (
           <ConfirmationDialog
             title="要清空背题进度吗？"
-            description="已背题目、待复习安排和上次背到的题号都会清空，其他练习记录和备考进度不受影响。"
+            description="背题计划、已背题目、待复习安排和上次背到的题号都会清空，其他练习记录和备考进度不受影响。"
             confirmLabel="清空背题进度"
             cancelLabel="保留进度"
             onConfirm={resetRecallProgress}

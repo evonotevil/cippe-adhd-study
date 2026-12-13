@@ -1,16 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
-import { getDueNumbers, rateRecall, todayNumber, type RecallProgress } from '../domain/recall';
+import { useMemo, useState } from 'react';
+import {
+  getDueNumbers, getSprintBatch, getSprintSchedule, rateRecall,
+  RECALL_GROUP_SIZE as GROUP_SIZE, type RecallProgress,
+} from '../domain/recall';
+import { useRecallDay } from '../hooks/useRecallDay';
 import type { Question } from '../types';
 import { RecallCard } from './RecallCard';
 import { RecallIndex } from './RecallIndex';
+import { RecallPlanButton, RecallPlanDialog } from './RecallPlan';
 import { Chip } from './ui/Chip';
 import { Icon } from './ui/Icons';
 import { Pressable } from './ui/Pressable';
 import { ProgressBar } from './ui/ProgressBar';
 import { V2Icon } from './ui/V2Icon';
 import book from '../assets/v2/shell-study-book.svg';
-
-const GROUP_SIZE = 5;
 
 interface RecallViewProps {
   questions: Question[];
@@ -19,7 +22,7 @@ interface RecallViewProps {
   onBack: () => void;
 }
 
-interface ReviewBatch {
+interface CardBatch {
   numbers: number[];
   current: number;
   done: number[];
@@ -35,38 +38,50 @@ function scenarioRange(bank: Question[], number: number) {
   if (first !== last) return `${first}–${last}`;
 }
 
-export function RecallView({ questions, progress, onChange, onBack }: RecallViewProps) {
+export function RecallView(props: RecallViewProps) {
+  const today = useRecallDay();
+  return <RecallSession key={today} {...props} today={today} />;
+}
+
+function RecallSession({ questions, progress, onChange, onBack, today }: RecallViewProps & { today: number }) {
   // The historic practice IDs have gaps. The numbered cards follow the detailed edition.
   const bank = useMemo(() => [...questions].sort((a, b) => a.sourceNumber! - b.sourceNumber!), [questions]);
-  const [review, setReview] = useState<ReviewBatch | null>(null);
+  const [task, tomorrow] = getSprintSchedule(progress, bank.length, today);
+  const [inPlan, setInPlan] = useState(!!task);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [batch, setBatch] = useState<CardBatch | null>(null);
   const [finished, setFinished] = useState<number[] | null>(null);
   const [indexOpen, setIndexOpen] = useState(false);
-  const [today, setToday] = useState(todayNumber);
+  const queued = inPlan ? getSprintBatch(progress, bank.length, today) : null;
+  const session = batch ?? (queued && { numbers: queued.numbers, current: queued.numbers[0], done: [] });
   const due = getDueNumbers(progress);
   const seen = Object.keys(progress.records).length;
-  const current = review?.current ?? progress.at;
+  const current = session?.current ?? progress.at;
   const group = Math.floor((current - 1) / GROUP_SIZE);
   const first = group * GROUP_SIZE;
-  const numbers = review?.numbers ?? bank.slice(first, first + GROUP_SIZE).map(q => q.sourceNumber!);
-  const previous = review ? review.numbers[review.numbers.indexOf(current) - 1] : current - 1;
+  const numbers = session?.numbers ?? bank.slice(first, first + GROUP_SIZE).map(q => q.sourceNumber!);
+  const previous = session ? session.numbers[session.numbers.indexOf(current) - 1] : current - 1;
   const again = finished?.filter(n => progress.records[n].stage === 0) ?? [];
   const nextDue = due.filter(n => !finished?.includes(n));
   const nextReview = Math.min(...Object.values(progress.records).map(record => record.due ?? Infinity));
 
-  useEffect(() => {
-    // A home-screen app may stay open overnight.
-    const refresh = () => setToday(todayNumber());
-    document.addEventListener('visibilitychange', refresh);
-    const timer = window.setInterval(refresh, 60_000);
-    return () => {
-      document.removeEventListener('visibilitychange', refresh);
-      window.clearInterval(timer);
-    };
-  }, []);
+  function resume(plan: boolean) {
+    setInPlan(plan);
+    setBatch(null);
+    setFinished(null);
+    window.scrollTo(0, 0);
+  }
+
+  function applyPlan(sprint: RecallProgress['sprint']) {
+    setPlanOpen(false);
+    onChange({ ...progress, sprint });
+    resume(!!sprint);
+  }
 
   function startReview(ids: number[]) {
-    const batch = ids.slice(0, GROUP_SIZE);
-    setReview({ numbers: batch, current: batch[0], done: [] });
+    const subset = ids.slice(0, GROUP_SIZE);
+    setInPlan(false);
+    setBatch({ numbers: subset, current: subset[0], done: [] });
     setFinished(null);
     window.scrollTo(0, 0);
   }
@@ -74,22 +89,26 @@ export function RecallView({ questions, progress, onChange, onBack }: RecallView
   function goTo(number: number, fromIndex = false) {
     setIndexOpen(false);
     setFinished(null);
-    if (review && !fromIndex) {
-      setReview({ ...review, current: number });
+    if (session && !fromIndex) {
+      setBatch({ ...session, current: number });
     } else {
-      setReview(null);
+      setInPlan(false);
+      setBatch(null);
       onChange({ ...progress, at: number });
     }
     window.scrollTo(0, 0);
   }
 
   function rate(known: boolean) {
-    const updated = rateRecall(progress, current, known);
-    if (review) {
+    const updated = rateRecall(progress, current, known, today);
+    if (session) {
       // Keep this batch stable even when a card is no longer due after rating it.
-      const done = [...review.done, current];
+      const done = [...session.done, current];
       const next = numbers.find(n => !done.includes(n));
-      if (next) setReview({ ...review, current: next, done });
+      if (inPlan && !progress.records[current]) {
+        updated.at = bank.find(q => !updated.records[q.sourceNumber!])?.sourceNumber ?? 1;
+      }
+      if (next) setBatch({ ...session, current: next, done });
       else setFinished(numbers);
     } else {
       const unseen = (n: number) => !updated.records[n];
@@ -109,15 +128,30 @@ export function RecallView({ questions, progress, onChange, onBack }: RecallView
     window.scrollTo(0, 0);
   }
 
-  function resume() {
-    setReview(null);
-    setFinished(null);
-    window.scrollTo(0, 0);
-  }
-
   const allSeen = seen === bank.length;
-  const noReview = review && review.numbers.length === 0;
-  const summary = finished && (
+  const review = !inPlan && !!batch;
+  const noReview = review && batch.numbers.length === 0;
+  const summary = inPlan && task && (finished || !queued) ? (
+    <section className="space-y-4 rounded-3xl border-2 border-b-4 border-brand-line bg-brand-soft p-5 text-center" aria-live="polite">
+      <img src={book} width={58} height={68} alt="" className="mx-auto" />
+      <h1 className="text-xl font-bold">
+        {queued ? '这组背完了' : allSeen ? `${bank.length} 题都背过了！` : '今天的计划完成了！'}
+      </h1>
+      <p className="text-sm">今天复习了 {task.reviewDone} 道旧题，背了 {task.newDone} 道新题。</p>
+      {again.length > 0 && <p className="text-sm text-muted">第 {again.join('、')} 题已放入「待复习」。</p>}
+      {queued ? (
+        <Pressable block variant="featured" onClick={() => resume(true)}>
+          {queued.type === 'review' ? '继续复习' : '继续背新题'} · {queued.numbers.length} 题
+        </Pressable>
+      ) : (
+        <>
+          {tomorrow && <p className="text-sm text-muted">明天复习 {tomorrow.reviewGoal} 道旧题，背 {tomorrow.newGoal} 道新题。</p>}
+          <Pressable block variant="featured" onClick={onBack}>回到首页</Pressable>
+          {due.length > 0 && <Pressable block onClick={() => startReview(due)}>再复习 {Math.min(GROUP_SIZE, due.length)} 题</Pressable>}
+        </>
+      )}
+    </section>
+  ) : finished && (
     <section className="space-y-4 rounded-3xl border-2 border-b-4 border-brand-line bg-brand-soft p-5 text-center" aria-live="polite">
       <img src={book} width={58} height={68} alt="" className="mx-auto" />
       <h1 className="text-xl font-bold">
@@ -128,7 +162,7 @@ export function RecallView({ questions, progress, onChange, onBack }: RecallView
       {(review || allSeen) && nextDue.length > 0 && (
         <Pressable block variant="featured" onClick={() => startReview(nextDue)}>复习下一组</Pressable>
       )}
-      <Pressable block variant={(review || allSeen) && nextDue.length ? 'neutral' : 'featured'} onClick={resume}>
+      <Pressable block variant={(review || allSeen) && nextDue.length ? 'neutral' : 'featured'} onClick={() => resume(false)}>
         {allSeen ? '继续顺序背题' : review ? '继续背新题' : '下一组'}
       </Pressable>
     </section>
@@ -149,9 +183,11 @@ export function RecallView({ questions, progress, onChange, onBack }: RecallView
           <ProgressBar value={seen} max={bank.length} label="背题进度" className="flex-1" />
           <span className="text-sm font-bold tabular-nums text-brand-strong">已背 {seen} / {bank.length}</span>
         </div>
-        <div role="group" aria-label="背题模式" className="grid grid-cols-2 gap-2">
-          <Chip aria-pressed={!review} onClick={resume}>顺序背题</Chip>
-          <Chip aria-pressed={!!review} onClick={() => startReview(due)}>待复习 {due.length}</Chip>
+        <RecallPlanButton plan={progress.sprint} task={task} onClick={() => setPlanOpen(true)} />
+        <div role="group" aria-label="背题模式" className={`grid gap-2 ${task ? 'grid-cols-[1fr_1fr_auto]' : 'grid-cols-2'}`}>
+          {task && <Chip aria-pressed={inPlan} onClick={() => resume(true)}>今日计划</Chip>}
+          <Chip aria-pressed={!inPlan && !review} onClick={() => resume(false)}>顺序背题</Chip>
+          <Chip aria-pressed={review} onClick={() => startReview(due)}>待复习 {due.length}</Chip>
         </div>
 
         {summary ?? (noReview ? (
@@ -160,12 +196,13 @@ export function RecallView({ questions, progress, onChange, onBack }: RecallView
             <p className="text-sm text-muted">
               {Number.isFinite(nextReview) ? `下一次复习在 ${Math.max(0, nextReview - today)} 天后。` : '翻卡后点「再背」，就能在这里重温。'}
             </p>
-            <Pressable block variant="featured" onClick={resume}>回到顺序背题</Pressable>
+            <Pressable block variant="featured" onClick={() => resume(false)}>回到顺序背题</Pressable>
           </section>
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-bold">{review ? '这轮复习' : <>第 {group + 1} 组 <span className="text-xs text-muted">/ {Math.ceil(bank.length / GROUP_SIZE)}</span></>}</p>
+              <p className="text-sm font-bold">{inPlan ? (queued?.type === 'review' ? '复习旧题' : '背新题')
+                : review ? '这轮复习' : <>第 {group + 1} 组 <span className="text-xs text-muted">/ {Math.ceil(bank.length / GROUP_SIZE)}</span></>}</p>
               <div className="flex gap-1.5" role="group" aria-label="本组题号">
                 {numbers.map(n => {
                   const tone = n === current ? 'border-brand-shadow bg-brand-soft text-brand-soft-ink'
@@ -181,16 +218,19 @@ export function RecallView({ questions, progress, onChange, onBack }: RecallView
                 })}
               </div>
             </div>
-            <RecallCard key={`${review ? 'review' : 'regular'}-${current}`}
+            <RecallCard key={`${inPlan ? 'plan' : review ? 'review' : 'regular'}-${current}`}
               question={bank[current - 1]} scenarioRange={scenarioRange(bank, current)}
               showChinese={progress.zh} onToggleChinese={() => onChange({ ...progress, zh: !progress.zh })}
-              onPrevious={previous ? () => goTo(previous) : undefined} onRate={rate} indexOpen={indexOpen} />
+              onPrevious={previous ? () => goTo(previous) : undefined} onRate={rate} indexOpen={indexOpen || planOpen} />
           </>
         ))}
         <p className="text-center text-xs leading-relaxed text-muted">
-          点「再背」可随时复习。记住后，复习间隔依次为 1、3、7 天。
+          {inPlan ? '「待复习」包含所有到期题。完成今天的目标就可以休息，剩下的题会留在列表里。'
+            : '点「再背」可随时复习。记住后，复习间隔依次为 1、3、7 天。'}
         </p>
       </div>
+      {planOpen && <RecallPlanDialog progress={progress} total={bank.length} today={today}
+        onApply={applyPlan} onClose={() => setPlanOpen(false)} />}
       {indexOpen && <RecallIndex questions={bank} progress={progress} current={current}
         onSelect={n => goTo(n, true)} onClose={() => setIndexOpen(false)} />}
     </div>

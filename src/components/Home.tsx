@@ -1,6 +1,7 @@
 import { usePendingAction } from '../hooks/usePendingAction';
 import { getSessionTitle } from '../domain/practice';
-import { getDueNumbers, type RecallProgress } from '../domain/recall';
+import { getDueNumbers, getSprintSchedule, type RecallProgress } from '../domain/recall';
+import { useRecallDay } from '../hooks/useRecallDay';
 import { QUESTION_COUNT } from '../data/questionCatalog';
 import { Icon } from './ui/Icons';
 import type { PracticeSession } from '../types';
@@ -86,6 +87,10 @@ interface HomeProps {
 export function Home({ completedDays, recall, onOpenRecall, nextDay, activeSession, focusMinutes, onOpenPlan, onOpenPractice, onOpenMistakes, onOpenTimer, onResume, onDiscard }: HomeProps) {
   const seen = Object.keys(recall.records).length;
   const due = getDueNumbers(recall).length;
+  const today = useRecallDay();
+  const [task] = getSprintSchedule(recall, QUESTION_COUNT, today);
+  const freshLeft = task ? Math.max(0, task.newGoal - task.newDone) : 0;
+  const reviewLeft = task ? Math.max(0, task.reviewGoal - task.reviewDone) : 0;
   const phaseIndex = Math.max(0, nextDay
     ? STUDY_PHASES.findIndex(({ days }) => days.some(({ day }) => day === nextDay.day))
     : STUDY_PHASES.length - 1);
@@ -101,13 +106,20 @@ export function Home({ completedDays, recall, onOpenRecall, nextDay, activeSessi
           <Icon name="pages" size={26} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-lg font-bold">背题</span>
+          <span className="flex flex-wrap items-baseline gap-x-2 text-lg font-bold">
+            背题
+            {task && <span className="text-xs text-info-accent">第 {task.day}/{recall.sprint?.days} 天</span>}
+          </span>
           <span className="mt-0.5 block text-xs font-medium text-muted">
-            {seen === 0 && recall.at === 1 ? `${QUESTION_COUNT} 道英文题 · 每组 5 题` : `已背 ${seen} / ${QUESTION_COUNT}`}
-            {(seen > 0 || recall.at !== 1) && seen < QUESTION_COUNT && ` · 继续第 ${recall.at} 题`}
+            {task ? (freshLeft + reviewLeft > 0
+              ? `今天还剩 ${reviewLeft} 道旧题 · ${freshLeft} 道新题`
+              : `今日已完成 · 已背 ${seen} / ${QUESTION_COUNT}`) : <>
+              {seen === 0 && recall.at === 1 ? `${QUESTION_COUNT} 道英文题 · 每组 5 题` : `已背 ${seen} / ${QUESTION_COUNT}`}
+              {(seen > 0 || recall.at !== 1) && seen < QUESTION_COUNT && ` · 继续第 ${recall.at} 题`}
+            </>}
           </span>
         </span>
-        {due > 0 && <span className="text-xs font-bold text-info-accent">{due} 待复习</span>}
+        {!task && due > 0 && <span className="text-xs font-bold text-info-accent">{due} 待复习</span>}
         <span className="flex text-info-accent"><V2Icon name="chevron" /></span>
       </button>
 
