@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   INITIAL_RECALL,
+  getDailyCounts,
   getSprintBatch,
   getSprintSchedule,
   rateRecall,
@@ -68,6 +69,9 @@ let current = plan(7);
 for (const number of range(1, 3)) current = rateRecall(current, number, true, TODAY);
 let today = getSprintSchedule(current, TOTAL, TODAY)[0];
 assert.deepEqual([today.newGoal, today.newDone], [42, 3]);
+assert.deepEqual(getDailyCounts(today), { done: 3, left: 39 });
+assert.deepEqual(getDailyCounts({ ...today, reviewGoal: 20, reviewDone: 25 }), { done: 28, left: 39 });
+assert.deepEqual(getDailyCounts({ ...today, newDone: 47 }), { done: 47, left: 0 });
 
 // A missed or an early day is absorbed by re-dividing only the remaining unseen cards.
 const missed = getSprintSchedule(plan(7), TOTAL, TODAY + 1)[0];
@@ -95,15 +99,37 @@ const upgraded = rateRecall(INITIAL_RECALL, 1, true, TODAY);
 assert.equal(upgraded.records[1].stage, 1);
 assert.deepEqual(upgraded.activity, { day: TODAY, fresh: [1], reviewed: [] });
 
-// Review comes first, failed cards precede other due cards, and batches resume without repeats.
+// A review group keeps its order on re-render and resumes with the unanswered suffix.
 const reviewRecords = Object.fromEntries([
   ...range(1, 3).map(number => [number, record(TODAY - 1, 0, TODAY)]),
   ...range(4, 8).map(number => [number, record(TODAY - 2, 1, TODAY - 1)]),
 ]);
 current = plan(7, reviewRecords);
-assert.deepEqual(getSprintBatch(current, TOTAL, TODAY), { type: 'review', numbers: [1, 2, 3, 4, 5] });
-current.activity = { day: TODAY, fresh: [], reviewed: [1, 2] };
-assert.deepEqual(getSprintBatch(current, TOTAL, TODAY), { type: 'review', numbers: [3, 4, 5] });
+const firstBatch = getSprintBatch(current, TOTAL, TODAY)!;
+assert.equal(firstBatch.type, 'review');
+assert.notDeepEqual(firstBatch.numbers, [1, 2, 3, 4, 5]);
+assert.deepEqual(getSprintBatch({ ...current, zh: true }, TOTAL, TODAY), firstBatch);
+assert.notDeepEqual(getSprintBatch(current, TOTAL, TODAY + 1), firstBatch);
+for (const n of firstBatch.numbers.slice(0, 2)) current = rateRecall(current, n, false, TODAY);
+assert.deepEqual(getSprintBatch(current, TOTAL, TODAY)?.numbers, firstBatch.numbers.slice(2));
+
+// A mixed daily queue must still include every missed card ahead of optional early reviews.
+const priority = plan(7, {
+  ...Object.fromEntries(range(1, 50).map(n => [n, record(TODAY, 1, n > 40 ? TODAY + 2 : TODAY)])),
+  51: record(TODAY, 0),
+});
+let resumed = priority;
+const reviewed: number[] = [];
+for (let i = 0; i < 4; i++) {
+  const batch = getSprintBatch(resumed, TOTAL, TODAY)!;
+  assert.equal(batch.type, 'review');
+  reviewed.push(...batch.numbers);
+  for (const n of batch.numbers) resumed = rateRecall(resumed, n, false, TODAY);
+}
+assert.equal(new Set(reviewed).size, 20);
+assert.ok(reviewed.includes(51));
+assert.ok(reviewed.every(n => n <= 40 || n === 51));
+assert.deepEqual(getSprintBatch(resumed, TOTAL, TODAY), { type: 'new', numbers: range(52, 56) });
 
 // A failed card introduced today stays in the new-card lane, then unseen numbers follow it.
 current = rateRecall(plan(7), 1, false, TODAY);

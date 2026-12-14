@@ -375,6 +375,17 @@ p {
   scroll-margin-bottom: 5rem; /* 底部导航栏同理 */
 }
 
+/* Keep the revealed answer and keyboard focus below the daily counters. */
+@media (min-height: 521px) {
+  .recall-with-plan :where(button, summary, a, [tabindex]) {
+    scroll-margin-top: calc(var(--alert-offset, 0px) + env(safe-area-inset-top) + 11rem);
+  }
+}
+
+@media (max-height: 520px) {
+  .recall-with-plan > header { position: static; }
+}
+
 .app-safe-bottom {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }

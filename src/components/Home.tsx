@@ -1,6 +1,6 @@
 import { usePendingAction } from '../hooks/usePendingAction';
 import { getSessionTitle } from '../domain/practice';
-import { getDueNumbers, getSprintSchedule, type RecallProgress } from '../domain/recall';
+import { getDailyCounts, getDueNumbers, getSprintSchedule, type RecallProgress } from '../domain/recall';
 import { useRecallDay } from '../hooks/useRecallDay';
 import { QUESTION_COUNT } from '../data/questionCatalog';
 import { Icon } from './ui/Icons';
@@ -89,8 +89,7 @@ export function Home({ completedDays, recall, onOpenRecall, nextDay, activeSessi
   const due = getDueNumbers(recall).length;
   const today = useRecallDay();
   const [task] = getSprintSchedule(recall, QUESTION_COUNT, today);
-  const freshLeft = task ? Math.max(0, task.newGoal - task.newDone) : 0;
-  const reviewLeft = task ? Math.max(0, task.reviewGoal - task.reviewDone) : 0;
+  const counts = task && getDailyCounts(task);
   const phaseIndex = Math.max(0, nextDay
     ? STUDY_PHASES.findIndex(({ days }) => days.some(({ day }) => day === nextDay.day))
     : STUDY_PHASES.length - 1);
@@ -101,8 +100,8 @@ export function Home({ completedDays, recall, onOpenRecall, nextDay, activeSessi
       <Intro title="今天，也前进一点。" detail="不用一次学很多，完成眼前这一关。" />
 
       <button type="button" onClick={onOpenRecall}
-        className="flex min-h-[84px] w-full items-center gap-3 rounded-[20px] border-2 border-b-4 border-info-line bg-info-soft p-4 text-left">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-surface text-info-accent">
+        className="flex min-h-[84px] w-full items-center gap-3 rounded-[20px] border-2 border-b-4 border-info-line bg-info-soft p-4 text-left max-[360px]:gap-2 max-[360px]:px-3">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-surface text-info-accent max-[360px]:size-9">
           <Icon name="pages" size={26} />
         </span>
         <span className="min-w-0 flex-1">
@@ -111,9 +110,13 @@ export function Home({ completedDays, recall, onOpenRecall, nextDay, activeSessi
             {task && <span className="text-xs text-info-accent">第 {task.day}/{recall.sprint?.days} 天</span>}
           </span>
           <span className="mt-0.5 block text-xs font-medium text-muted">
-            {task ? (freshLeft + reviewLeft > 0
-              ? `今天还剩 ${reviewLeft} 道旧题 · ${freshLeft} 道新题`
-              : `今日已完成 · 已背 ${seen} / ${QUESTION_COUNT}`) : <>
+            {task && counts ? <>
+              <span className="flex flex-wrap gap-x-2 text-sm font-bold text-ink">
+                <span>今日已学 {counts.done} 题</span>
+                <span>{counts.left ? `还剩 ${counts.left} 题` : '今日已完成'}</span>
+              </span>
+              <span>新题 {task.newGoal ? `${task.newDone}/${task.newGoal}` : '0 题'} · 复习 {task.reviewGoal ? `${task.reviewDone}/${task.reviewGoal}` : '0 题'}</span>
+            </> : <>
               {seen === 0 && recall.at === 1 ? `${QUESTION_COUNT} 道英文题 · 每组 5 题` : `已背 ${seen} / ${QUESTION_COUNT}`}
               {(seen > 0 || recall.at !== 1) && seen < QUESTION_COUNT && ` · 继续第 ${recall.at} 题`}
             </>}

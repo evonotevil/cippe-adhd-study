@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getSprintSchedule, type RecallProgress, type SprintDay, type SprintDays } from '../domain/recall';
+import { getDailyCounts, getSprintSchedule, type RecallProgress, type SprintDay, type SprintDays } from '../domain/recall';
 import { Chip } from './ui/Chip';
 import { Icon } from './ui/Icons';
 import { Pressable } from './ui/Pressable';
@@ -19,28 +19,52 @@ function dayLabel(date: number) {
   return `${localDay.getUTCMonth() + 1}/${localDay.getUTCDate()}`;
 }
 
+function DailyMeter({ label, done, goal }: { label: '新题' | '复习'; done: number; goal: number }) {
+  const fresh = label === '新题';
+  const fill = goal ? Math.min(100, done / goal * 100) : 0;
+  return (
+    <span className={fresh ? 'text-brand-strong' : 'text-info-accent'}>
+      <span className="flex flex-wrap items-center justify-between gap-x-1 tabular-nums">
+        {label}
+        <span>{goal ? `${done} / ${goal}` : '0 题'}</span>
+      </span>
+      <span aria-hidden="true" className={`mt-1 block h-1.5 overflow-hidden rounded-full ${fresh ? 'bg-brand-line' : 'bg-info-line'}`}>
+        <span style={{ width: `${fill}%` }} className={`block h-full rounded-full motion-safe:transition-[width] ${fresh ? 'bg-brand' : 'bg-info'}`} />
+      </span>
+    </span>
+  );
+}
+
 export function RecallPlanButton({ plan, task, onClick }: {
   plan: Plan; task?: SprintDay; onClick: () => void;
 }) {
+  if (plan && task) {
+    const { done, left } = getDailyCounts(task);
+    return (
+      <button type="button" onClick={onClick} aria-haspopup="dialog"
+        className="block w-full space-y-1.5 rounded-2xl border-2 border-b-4 border-info-line bg-info-soft px-3 py-2 text-left text-sm font-bold">
+        <span className="flex flex-wrap items-center justify-between gap-x-1">
+          <span aria-live="polite" aria-atomic="true" className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-base">今日已学 {done} 题</span>
+            <span className={left ? 'text-xs text-muted' : 'text-xs text-brand-strong'}>{left ? `还剩 ${left} 题` : '今日已完成'}</span>
+          </span>
+          <span className="flex items-center gap-0.5 text-xs text-info-accent">
+            <span>第 {task.day}/{plan.days} 天</span><Icon name="chevron-right" size={16} />
+            <span className="sr-only">查看背题计划</span>
+          </span>
+        </span>
+        <span className="grid grid-cols-2 gap-5">
+          <DailyMeter label="新题" done={task.newDone} goal={task.newGoal} />
+          <DailyMeter label="复习" done={task.reviewDone} goal={task.reviewGoal} />
+        </span>
+      </button>
+    );
+  }
   return (
     <button type="button" onClick={onClick} aria-haspopup="dialog"
       className="flex min-h-12 w-full flex-wrap items-center justify-between gap-1.5 rounded-2xl border-2 border-b-4 border-info-line bg-info-soft px-3 py-2 text-sm font-bold text-info-accent">
-      {plan && task ? (
-        <>
-          <span className="flex items-center gap-1.5"><Icon name="calendar-check" size={18} />第 {task.day}/{plan.days} 天</span>
-          <span className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-            <span>{task.reviewGoal ? `旧题 ${task.reviewDone}/${task.reviewGoal}` : '暂无旧题'}</span>
-            <span className="text-brand-strong">新题 {task.newDone}/{task.newGoal}</span>
-          </span>
-          <Icon name="chevron-right" size={16} />
-          <span className="sr-only">查看背题计划</span>
-        </>
-      ) : (
-        <>
-          <span className="flex items-center gap-2"><Icon name="calendar-check" size={20} />{plan ? '本轮计划已结束' : '5–7 天背题计划'}</span>
-          <span className="flex items-center gap-1">{plan ? '重新安排' : '安排计划'}<Icon name="chevron-right" size={16} /></span>
-        </>
-      )}
+      <span className="flex items-center gap-2"><Icon name="calendar-check" size={20} />{plan ? '本轮计划已结束' : '5–7 天背题计划'}</span>
+      <span className="flex items-center gap-1">{plan ? '重新安排' : '安排计划'}<Icon name="chevron-right" size={16} /></span>
     </button>
   );
 }
@@ -53,7 +77,8 @@ export function RecallPlanDialog({ progress, total, today, onApply, onClose }: P
   const plan = current ? sprint : { days, start: today };
   const schedule = getSprintSchedule({ ...progress, sprint: plan }, total, today);
   const unseen = total - Object.keys(progress.records).length;
-  const done = schedule[0].newDone + schedule[0].reviewDone;
+  const [task] = schedule;
+  const { done, left } = getDailyCounts(task);
   useEffect(() => {
     const el = dialog.current!;
     el.showModal();
@@ -68,9 +93,12 @@ export function RecallPlanDialog({ progress, total, today, onApply, onClose }: P
         <button type="button" aria-label="关闭背题计划" onClick={onClose} className="-mr-2 grid size-11 place-items-center rounded-xl text-muted"><Icon name="close" /></button>
       </header>
       <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-5 pt-1 pb-3">
-        <p className="text-sm text-muted">
-          {unseen ? `还剩 ${unseen} 道新题。每天先复习，再背新题。` : `${total} 道题都背过了，接下来专心复习。`}
-        </p>
+        <div className="space-y-1 text-sm" aria-live="polite">
+          <p className="font-bold">今日目标 {task.newGoal + task.reviewGoal} 题 · 已学 {done} 题 · {left ? `还剩 ${left} 题` : '已完成'}</p>
+          <p className="text-muted">{done > 0
+            ? `已背 ${task.newDone} 道新题，复习了 ${task.reviewDone} 道旧题。`
+            : unseen ? `题库还有 ${unseen} 道新题。每天先复习，再背新题。` : `${total} 道题都背过了，接下来专心复习。`}</p>
+        </div>
         <div className="grid grid-cols-3 gap-2" role="group" aria-label="选择计划天数">
           {([5, 6, 7] as const).map(n => (
             <Chip key={n} aria-pressed={n === days} onClick={() => selectDays(n)}>{n} 天</Chip>
@@ -92,9 +120,8 @@ export function RecallPlanDialog({ progress, total, today, onApply, onClose }: P
             ))}
           </tbody>
         </table>
-        <div className="space-y-1 text-xs leading-relaxed text-muted" aria-live="polite">
-          {done > 0 && <p className="font-bold text-info-accent">今天已复习 {schedule[0].reviewDone} 道旧题，背了 {schedule[0].newDone} 道新题。</p>}
-          <p>旧题优先选之前点过「再背」和已到期的题。每天按剩余天数平分没背过的新题，同一道题当天只计一次。</p>
+        <div className="space-y-1 text-xs leading-relaxed text-muted">
+          <p>先选「再背」和到期的旧题，再打乱顺序。新题按剩余天数平分。同一道题当天只计一次，额外复习不抵扣新题。</p>
           {sprint && !current && <p className="font-bold">从今天起重新排期，保留所有背题记录。</p>}
         </div>
       </div>

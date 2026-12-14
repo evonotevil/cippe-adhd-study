@@ -78,6 +78,14 @@ export interface SprintDay {
   reviewDone: number;
 }
 
+export function getDailyCounts(task: SprintDay) {
+  return {
+    done: task.newDone + task.reviewDone,
+    // Extra reviews never replace a new card, or vice versa.
+    left: Math.max(0, task.newGoal - task.newDone) + Math.max(0, task.reviewGoal - task.reviewDone),
+  };
+}
+
 export function getSprintSchedule(progress: RecallProgress, total: number, today = todayNumber()): SprintDay[] {
   const { sprint, activity } = progress;
   if (!sprint) return [];
@@ -102,6 +110,15 @@ export function getSprintSchedule(progress: RecallProgress, total: number, today
 
 export type SprintBatch = { type: 'new' | 'review'; numbers: number[] };
 
+// MurmurHash3's finalizer gives each original question number a stable shuffle
+// key for the local day. Removing a rated card leaves the other keys unchanged.
+function dailyOrder(day: number, number: number) {
+  let x = Math.imul(day, 0x9e3779b1) ^ number;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return (x ^ (x >>> 16)) >>> 0;
+}
+
 export function getSprintBatch(progress: RecallProgress, total: number, today = todayNumber()): SprintBatch | null {
   const [task] = getSprintSchedule(progress, total, today);
   if (!task) return null;
@@ -111,10 +128,12 @@ export function getSprintBatch(progress: RecallProgress, total: number, today = 
   if (task.reviewDone < task.reviewGoal) {
     const skip = new Set(activity?.day === today ? [...activity.fresh, ...activity.reviewed] : []);
     const candidates = Object.keys(records).map(Number).filter(n => !skip.has(n));
-    // Missed cards first, then overdue cards. Only fill spare slots with early reviews.
+    // Select by priority, then shuffle the entire daily selection, not just five at a time.
     const rank = (r: RecallRecord) => r.stage === 0 ? -1 : r.due ?? Infinity;
-    candidates.sort((a, b) => rank(records[a]) - rank(records[b]) || records[a].at - records[b].at || a - b);
-    return { type: 'review', numbers: candidates.slice(0, batchSize(task.reviewGoal, task.reviewDone)) };
+    const shuffled = (a: number, b: number) => dailyOrder(today, a) - dailyOrder(today, b);
+    candidates.sort((a, b) => rank(records[a]) - rank(records[b]) || shuffled(a, b));
+    const selected = candidates.slice(0, task.reviewGoal - task.reviewDone).sort(shuffled);
+    return { type: 'review', numbers: selected.slice(0, batchSize(task.reviewGoal, task.reviewDone)) };
   }
   if (task.newDone < task.newGoal) {
     const numbers = [];

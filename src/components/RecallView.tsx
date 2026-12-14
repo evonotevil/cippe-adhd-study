@@ -5,6 +5,7 @@ import {
 } from '../domain/recall';
 import { useRecallDay } from '../hooks/useRecallDay';
 import type { Question } from '../types';
+import { shuffleArray } from '../utils/helpers';
 import { RecallCard } from './RecallCard';
 import { RecallIndex } from './RecallIndex';
 import { RecallPlanButton, RecallPlanDialog } from './RecallPlan';
@@ -26,6 +27,13 @@ interface CardBatch {
   numbers: number[];
   current: number;
   done: number[];
+  remaining?: number[];
+}
+
+function shuffledReview(ids: number[]) {
+  const order = shuffleArray(ids);
+  if (order.length > 1 && order.every((n, i) => n === ids[i])) order.push(order.shift()!);
+  return order;
 }
 
 function scenarioRange(bank: Question[], number: number) {
@@ -62,7 +70,7 @@ function RecallSession({ questions, progress, onChange, onBack, today }: RecallV
   const numbers = session?.numbers ?? bank.slice(first, first + GROUP_SIZE).map(q => q.sourceNumber!);
   const previous = session ? session.numbers[session.numbers.indexOf(current) - 1] : current - 1;
   const again = finished?.filter(n => progress.records[n].stage === 0) ?? [];
-  const nextDue = due.filter(n => !finished?.includes(n));
+  const nextDue = batch?.remaining ?? due.filter(n => !finished?.includes(n));
   const nextReview = Math.min(...Object.values(progress.records).map(record => record.due ?? Infinity));
 
   function resume(plan: boolean) {
@@ -78,12 +86,19 @@ function RecallSession({ questions, progress, onChange, onBack, today }: RecallV
     resume(!!sprint);
   }
 
-  function startReview(ids: number[]) {
-    const subset = ids.slice(0, GROUP_SIZE);
+  function openReview(order: number[], remaining = order.slice(GROUP_SIZE)) {
+    // Keep the rest of this round intact, even if a card gets marked "再背".
+    const subset = order.slice(0, GROUP_SIZE);
     setInPlan(false);
-    setBatch({ numbers: subset, current: subset[0], done: [] });
+    setBatch({ numbers: subset, current: subset[0], done: [], remaining });
     setFinished(null);
     window.scrollTo(0, 0);
+  }
+
+  function continueReview(retry?: number[]) {
+    const tail = batch?.remaining ?? shuffledReview(nextDue);
+    if (retry) openReview(shuffledReview(retry), tail);
+    else openReview(tail);
   }
 
   function goTo(number: number, fromIndex = false) {
@@ -147,7 +162,7 @@ function RecallSession({ questions, progress, onChange, onBack, today }: RecallV
         <>
           {tomorrow && <p className="text-sm text-muted">明天复习 {tomorrow.reviewGoal} 道旧题，背 {tomorrow.newGoal} 道新题。</p>}
           <Pressable block variant="featured" onClick={onBack}>回到首页</Pressable>
-          {due.length > 0 && <Pressable block onClick={() => startReview(due)}>再复习 {Math.min(GROUP_SIZE, due.length)} 题</Pressable>}
+          {due.length > 0 && <Pressable block onClick={() => openReview(shuffledReview(due))}>再复习 {Math.min(GROUP_SIZE, due.length)} 题</Pressable>}
         </>
       )}
     </section>
@@ -158,9 +173,9 @@ function RecallSession({ questions, progress, onChange, onBack, today }: RecallV
         {review ? '这一轮复习完成了' : allSeen ? `${bank.length} 题都背过了！` : `这组 ${finished.length} 题背完了`}
       </h1>
       <p className="text-sm text-muted">{again.length ? `还要再背 · 第 ${again.join('、')} 题` : '这一组都记住了，可以休息一下。'}</p>
-      {again.length > 0 && <Pressable block onClick={() => startReview(again)}>再背 {again.length} 题</Pressable>}
+      {again.length > 0 && <Pressable block onClick={() => continueReview(again)}>再背 {again.length} 题</Pressable>}
       {(review || allSeen) && nextDue.length > 0 && (
-        <Pressable block variant="featured" onClick={() => startReview(nextDue)}>复习下一组</Pressable>
+        <Pressable block variant="featured" onClick={() => continueReview()}>复习下一组</Pressable>
       )}
       <Pressable block variant={(review || allSeen) && nextDue.length ? 'neutral' : 'featured'} onClick={() => resume(false)}>
         {allSeen ? '继续顺序背题' : review ? '继续背新题' : '下一组'}
@@ -168,26 +183,34 @@ function RecallSession({ questions, progress, onChange, onBack, today }: RecallV
     </section>
   );
 
+  const planButton = <RecallPlanButton plan={progress.sprint} task={task} onClick={() => setPlanOpen(true)} />;
+  const overall = <span className="text-sm font-bold tabular-nums text-brand-strong">已背 {seen} / {bank.length}</span>;
   return (
-    <div className="pb-6">
-      <header className="app-safe-top app-sticky-top sticky z-30 -mx-5 flex items-center justify-between bg-app px-5 pb-2">
-        <button type="button" aria-label="返回今日" onClick={onBack} className="-ml-2 flex min-h-14 items-center gap-2 rounded-xl pl-2 font-bold">
-          <V2Icon name="back" />背题
-        </button>
-        <button type="button" className="flex min-h-11 items-center gap-2 rounded-xl px-2 text-sm font-bold text-muted" onClick={() => setIndexOpen(true)}>
-          <Icon name="grid-nine" size={18} />题号索引
-        </button>
+    <div className={task ? 'recall-with-plan pb-6' : 'pb-6'}>
+      <header className="app-safe-top app-sticky-top sticky z-30 -mx-5 bg-app px-5 pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-1">
+          <button type="button" aria-label="返回今日" onClick={onBack} className="-ml-2 flex min-h-14 items-center gap-2 rounded-xl pl-2 font-bold">
+            <V2Icon name="back" />背题
+          </button>
+          {task && overall}
+          <button type="button" className="flex min-h-11 items-center gap-2 rounded-xl px-2 text-sm font-bold text-muted" onClick={() => setIndexOpen(true)}>
+            <Icon name="grid-nine" size={18} />题号索引
+          </button>
+        </div>
+        {task && planButton}
       </header>
       <div className="space-y-4">
-        <div className="flex items-center gap-3">
-          <ProgressBar value={seen} max={bank.length} label="背题进度" className="flex-1" />
-          <span className="text-sm font-bold tabular-nums text-brand-strong">已背 {seen} / {bank.length}</span>
-        </div>
-        <RecallPlanButton plan={progress.sprint} task={task} onClick={() => setPlanOpen(true)} />
+        {!task && <>
+          <div className="flex items-center gap-3">
+            <ProgressBar value={seen} max={bank.length} label="背题进度" className="flex-1" />
+            {overall}
+          </div>
+          {planButton}
+        </>}
         <div role="group" aria-label="背题模式" className={`grid gap-2 ${task ? 'grid-cols-[1fr_1fr_auto]' : 'grid-cols-2'}`}>
           {task && <Chip aria-pressed={inPlan} onClick={() => resume(true)}>今日计划</Chip>}
           <Chip aria-pressed={!inPlan && !review} onClick={() => resume(false)}>顺序背题</Chip>
-          <Chip aria-pressed={review} onClick={() => startReview(due)}>待复习 {due.length}</Chip>
+          <Chip aria-pressed={review} onClick={() => openReview(shuffledReview(due))}>待复习 {due.length}</Chip>
         </div>
 
         {summary ?? (noReview ? (
@@ -201,8 +224,8 @@ function RecallSession({ questions, progress, onChange, onBack, today }: RecallV
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-bold">{inPlan ? (queued?.type === 'review' ? '复习旧题' : '背新题')
-                : review ? '这轮复习' : <>第 {group + 1} 组 <span className="text-xs text-muted">/ {Math.ceil(bank.length / GROUP_SIZE)}</span></>}</p>
+              <p className="text-sm font-bold">{review || queued?.type === 'review' ? '乱序复习'
+                : inPlan ? '背新题' : <>第 {group + 1} 组 <span className="text-xs text-muted">/ {Math.ceil(bank.length / GROUP_SIZE)}</span></>}</p>
               <div className="flex gap-1.5" role="group" aria-label="本组题号">
                 {numbers.map(n => {
                   const tone = n === current ? 'border-brand-shadow bg-brand-soft text-brand-soft-ink'
