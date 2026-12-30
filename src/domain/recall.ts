@@ -119,7 +119,12 @@ function dailyOrder(day: number, number: number) {
   return (x ^ (x >>> 16)) >>> 0;
 }
 
-export function getSprintBatch(progress: RecallProgress, total: number, today = todayNumber()): SprintBatch | null {
+export function getSprintBatch(
+  progress: RecallProgress,
+  total: number,
+  today = todayNumber(),
+  newCardOrder?: readonly number[],
+): SprintBatch | null {
   const [task] = getSprintSchedule(progress, total, today);
   if (!task) return null;
   const { records, activity } = progress;
@@ -138,8 +143,12 @@ export function getSprintBatch(progress: RecallProgress, total: number, today = 
   if (task.newDone < task.newGoal) {
     const numbers = [];
     const size = batchSize(task.newGoal, task.newDone);
-    for (let n = 1; n <= total && numbers.length < size; n++) {
-      if (!records[n]) numbers.push(n);
+    // Weighted order (BoK domain priority) when supplied; seen cards are
+    // skipped, so existing records and counts are never disturbed.
+    const candidates = newCardOrder ?? Array.from({ length: total }, (_, i) => i + 1);
+    for (const n of candidates) {
+      if (numbers.length >= size) break;
+      if (n >= 1 && n <= total && !records[n]) numbers.push(n);
     }
     return { type: 'new', numbers };
   }
