@@ -4,6 +4,7 @@ import {
   RECALL_GROUP_SIZE as GROUP_SIZE, type RecallProgress,
 } from '../domain/recall';
 import { useRecallDay } from '../hooks/useRecallDay';
+import { buildWeightedNewCardOrder } from '../data/domainWeights';
 import type { Question } from '../types';
 import { shuffleArray } from '../utils/helpers';
 import { RecallCard } from './RecallCard';
@@ -60,7 +61,8 @@ function RecallSession({ questions, progress, onChange, onBack, today }: RecallV
   const [batch, setBatch] = useState<CardBatch | null>(null);
   const [finished, setFinished] = useState<number[] | null>(null);
   const [indexOpen, setIndexOpen] = useState(false);
-  const queued = inPlan ? getSprintBatch(progress, bank.length, today) : null;
+  const newCardOrder = useMemo(() => buildWeightedNewCardOrder(bank.length), [bank.length]);
+  const queued = inPlan ? getSprintBatch(progress, bank.length, today, newCardOrder) : null;
   const session = batch ?? (queued && { numbers: queued.numbers, current: queued.numbers[0], done: [] });
   const due = getDueNumbers(progress);
   const seen = Object.keys(progress.records).length;
